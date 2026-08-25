@@ -7,28 +7,37 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildGraph, getParser, scanProject } from "@pathfinder/core";
+import { buildGraph, DEFAULT_CONFIG, getParser, resolveEntryPoints, scanProject, type PathfinderConfig } from "@pathfinder/core";
 
 const [, , subcommand, ...args] = process.argv;
 
 const subcommands = new Set(["scan", "diff", "describe", "export"]);
 
+function loadConfig(rootDir: string): PathfinderConfig {
+  const configPath = path.join(rootDir, ".pf", "config.json");
+  if (!fs.existsSync(configPath)) return DEFAULT_CONFIG;
+  return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(configPath, "utf8")) };
+}
+
 function runScan(targetArg: string | undefined): void {
   const rootDir = path.resolve(targetArg ?? ".");
   const parser = getParser("typescript");
+  const config = loadConfig(rootDir);
 
   const files = scanProject(rootDir, { extensions: parser.fileExtensions });
   const parsedFiles = files.map((relativePath) =>
     parser.parseFile(relativePath, fs.readFileSync(path.join(rootDir, relativePath), "utf8")),
   );
-  const graph = buildGraph(parsedFiles);
+  const graph = resolveEntryPoints(buildGraph(parsedFiles), parsedFiles, config);
 
   const pfDir = path.join(rootDir, ".pf");
   fs.mkdirSync(pfDir, { recursive: true });
   fs.writeFileSync(path.join(pfDir, "graph.json"), `${JSON.stringify(graph, null, 2)}\n`);
 
+  const entryPointCount = graph.nodes.filter((n) => n.isEntryPoint).length;
   console.error(
-    `pathfinder scan: wrote .pf/graph.json (${graph.nodes.length} nodes, ${graph.edges.length} edges) from ${files.length} files.`,
+    `pathfinder scan: wrote .pf/graph.json (${graph.nodes.length} nodes, ${graph.edges.length} edges, ` +
+      `${entryPointCount} entry points) from ${files.length} files.`,
   );
 }
 

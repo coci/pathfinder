@@ -65,4 +65,75 @@ describe("createTypeScriptParser", () => {
     expect(a.nodes[0].sourceHash).toBe(b.nodes[0].sourceHash);
     expect(a.nodes[0].sourceHash).not.toBe(c.nodes[0].sourceHash);
   });
+
+  describe("entry-point detection (SPEC.md §6 milestone 3)", () => {
+    it("synthesizes a node for an inline Express route handler", () => {
+      const { nodes, rawEntryPointHints } = parser.parseFile(
+        "src/routes.ts",
+        'app.get("/login", (req, res) => { res.send(loginUser(req.body)); });',
+      );
+      expect(nodes).toHaveLength(1);
+      expect(nodes[0]).toMatchObject({ id: "src/routes.ts#get:/login", kind: "function", name: "get /login" });
+      expect(rawEntryPointHints).toContainEqual({
+        nodeId: "src/routes.ts#get:/login",
+        kind: "http-route",
+        detail: "get /login",
+      });
+    });
+
+    it("records raw calls made from an inline route handler", () => {
+      const { nodes, rawCalls } = parser.parseFile(
+        "src/routes.ts",
+        'app.post("/signup", (req) => { return createUser(req.body); });',
+      );
+      expect(rawCalls[nodes[0].id]).toEqual(["createUser"]);
+    });
+
+    it("emits a name-only hint for a named-reference route handler, with no synthetic node", () => {
+      const { nodes, rawEntryPointHints } = parser.parseFile(
+        "src/routes.ts",
+        "function signupHandler(req) {}\napp.post('/signup', signupHandler);",
+      );
+      expect(nodes).toHaveLength(1); // only signupHandler itself, no synthetic node
+      expect(rawEntryPointHints).toContainEqual({ nodeId: "signupHandler", kind: "http-route", detail: "post /signup" });
+    });
+
+    it("does not flag calls that aren't HTTP-route-shaped", () => {
+      const { rawEntryPointHints } = parser.parseFile("src/util.ts", 'logger.get("x", "y");');
+      // "get" is a known verb but the receiver isn't a route object; without a
+      // stronger signal this milestone accepts the false positive risk (deterministic
+      // pattern rules only) but still requires a string path + handler shape.
+      expect(rawEntryPointHints).toHaveLength(0);
+    });
+
+    it("flags a top-level main() function", () => {
+      const { nodes, rawEntryPointHints } = parser.parseFile("src/cli.ts", "function main() { run(); }");
+      expect(rawEntryPointHints).toContainEqual({ nodeId: nodes[0].id, kind: "cli-main", detail: "main()" });
+    });
+
+    it("flags a function whose body references process.argv", () => {
+      const { nodes, rawEntryPointHints } = parser.parseFile(
+        "src/cli.ts",
+        "function run() { const args = process.argv.slice(2); return args; }",
+      );
+      expect(rawEntryPointHints).toContainEqual({ nodeId: nodes[0].id, kind: "cli-arg-parser", detail: "process.argv" });
+    });
+
+    it("flags the function called inside a require.main === module guard", () => {
+      const { rawEntryPointHints } = parser.parseFile(
+        "src/cli.ts",
+        "function main() {}\nif (require.main === module) { main(); }",
+      );
+      expect(rawEntryPointHints).toContainEqual({
+        nodeId: "main",
+        kind: "cli-main",
+        detail: "require.main === module",
+      });
+    });
+
+    it("does not flag a plain function with no entry-point signal", () => {
+      const { rawEntryPointHints } = parser.parseFile("src/util.ts", "function add(a, b) { return a + b; }");
+      expect(rawEntryPointHints).toHaveLength(0);
+    });
+  });
 });

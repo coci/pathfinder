@@ -123,9 +123,71 @@ descriptions, no flows yet. No LLM calls anywhere in this milestone (`SPEC.md` �
 - `packages/core`'s scratch `.pf/graph.json` from the smoke test was deleted after
   verification — it's dogfooding output, not meant to be committed for this repo.
 
-## Milestone 3 — Entry-point detection ⬜ Not started
+## Milestone 3 — Entry-point detection ✅ Done
 
-Rule-based detector for TS/JS entry-point patterns (Express-style routes, etc.).
+Rule-based detector for TS/JS entry-point patterns (deterministic only — SPEC.md §4.2
+reserves the LLM fallback for ambiguous/custom patterns for milestone 5).
+
+- [x] `packages/core/src/languages/typescript.ts` extended with:
+      - **Inline HTTP-handler extraction** — `<receiver>.<get|post|put|delete|patch|all|use>(path, handler)`
+        anywhere in the file; an inline arrow/function-expression handler is synthesized
+        into a graph node (`<file>#<verb>:<path>` id scheme, e.g.
+        `src/routes.ts#get:/login`) since milestone 2's extractor only captured named
+        top-level declarations. A named-reference handler emits a hint pointing at the
+        existing declaration instead of a new node.
+      - **`main()` convention** — a top-level function literally named `main`.
+      - **`require.main === module` guard** — flags the function called inside a Node
+        CommonJS main-module check.
+      - **`process.argv` heuristic** — a top-level function whose own body references
+        `process.argv` directly (narrow and literal, not a general CLI-framework
+        detector).
+- [x] `packages/core/src/entry-points.ts` (new) — `resolveEntryPoints(graph, parsedFiles, config?)`:
+      resolves each file's raw hints (same-file identifier resolution for named-reference
+      handlers, mirroring `graph-builder.ts`'s same-file call resolution), applies
+      `PathfinderConfig.entryPointOverrides` as `kind: "override"` entries (dedup:
+      pattern-detected kind wins if both apply), and sets `isEntryPoint`/`entryPointKind`
+      directly on the matching `GraphNode`s — no new file format, entry points live in
+      `graph.json` alongside everything else.
+- [x] `packages/core/src/types.ts` — `GraphNode` extended with `isEntryPoint?: boolean`,
+      `entryPointKind?: EntryPointKind` (`"http-route" | "cli-main" | "cli-arg-parser" | "override"`).
+- [x] `packages/core/src/parser.ts` — `RawEntryPointHint` type; `ParsedFile` extended
+      with `rawEntryPointHints`.
+- [x] `packages/cli/src/index.ts` — `runScan` now loads `.pf/config.json` if present
+      (falls back to `DEFAULT_CONFIG`, no config file required) and calls
+      `resolveEntryPoints` after `buildGraph`; logs an entry-point count alongside the
+      existing node/edge counts.
+- [x] Tests: 8 new cases in `languages/typescript.test.ts` (inline handler synthesis,
+      named-reference hint emission, false-positive rejection for non-route calls,
+      `main()`, `process.argv`, `require.main` guard, no-signal case) + 8 new cases in
+      `entry-points.test.ts` (each pattern end-to-end through `resolveEntryPoints`,
+      config overrides, dedup behavior). 31/31 tests passing across `packages/core`.
+- [x] End-to-end smoke test: hand-written 3-file Express-style fixture (inline route
+      handler, named-reference route handler, `main()` + `require.main` guard) — scan
+      correctly flagged all 3 real entry points with the right `entryPointKind`, and the
+      inline handler's own outbound call (`loginUser`) resolved as a real graph edge,
+      proving synthesized nodes participate in `graph-builder.ts` resolution normally.
+- [x] Regression check: re-ran the milestone-2 dogfood scan (`packages/core` itself) —
+      0 entry points flagged, correct (no routes/CLI code in that package).
+
+### Notes / deviations from the original milestone-3 plan
+
+- Confirmed mid-investigation (before writing any code) that milestone 2's parser
+  produced **zero nodes** for the single most common Express pattern — an inline arrow
+  function passed directly as a route handler. Surfaced this to the user before
+  proceeding; they chose to extend the parser now (see "Key gap discovered" in the
+  approved plan) rather than deferring inline-handler support, so this milestone touches
+  `languages/typescript.ts`'s extraction logic, not just new additive files.
+- Caught and fixed a `Set.includes()` bug (should be `.has()`) in the first draft of the
+  HTTP-route handler-argument matching, before it was ever committed — TypeScript strict
+  mode would have caught it at build time regardless.
+- The `main()` name check and `process.argv` check both run against the same node in
+  `collectDeclarationEntryPointHints`, with `main()` naming taking priority (first match
+  wins in `resolveEntryPoints`) — verified via the fixture, where `src/cli.ts#main`
+  (which also references `process.argv`) is correctly flagged `cli-main`, not
+  `cli-arg-parser`.
+- Middleware chains (`app.use(cors(), helmer(), handler)`) are not given per-middleware
+  entry-point flags in this milestone — only the last handler-shaped argument is treated
+  as "the" entry point, per the scope decided during planning.
 
 ## Milestone 4 — Flow tracing (deterministic half) ⬜ Not started
 

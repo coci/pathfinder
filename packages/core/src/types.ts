@@ -2,6 +2,10 @@
 
 export type NodeKind = "function" | "class" | "method";
 
+// SPEC.md §6 milestone 3: how a node was identified as a flow starting point.
+// "override" comes from PathfinderConfig.entryPointOverrides, not pattern detection.
+export type EntryPointKind = "http-route" | "cli-main" | "cli-arg-parser" | "override";
+
 export interface GraphNode {
   id: string; // e.g. "src/auth/login.ts#loginUser"
   kind: NodeKind;
@@ -12,6 +16,8 @@ export interface GraphNode {
   calls: string[];
   calledBy: string[];
   sourceHash: string;
+  isEntryPoint?: boolean;
+  entryPointKind?: EntryPointKind;
 }
 
 export type EdgeType = "calls";

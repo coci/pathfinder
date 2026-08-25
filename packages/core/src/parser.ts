@@ -1,4 +1,4 @@
-import type { GraphEdge, GraphNode } from "./types.js";
+import type { EntryPointKind, GraphEdge, GraphNode } from "./types.js";
 import { createTypeScriptParser } from "./languages/typescript.js";
 
 // Language-pluggable parsing interface (SPEC.md §6 milestone 2, §7).
@@ -18,6 +18,18 @@ export interface RawImport {
   sourceModule: string;
 }
 
+// An unresolved entry-point signal (SPEC.md §6 milestone 3). `nodeId` is a full node
+// ID when the parser already knows it (e.g. a synthesized inline-handler node or a
+// top-level declaration flagging itself), or a bare identifier name when it refers to
+// a handler passed by reference (`app.get("/x", loginHandler)`) — resolved against
+// the file's own declarations by entry-points.ts, the same way graph-builder.ts
+// resolves same-file raw calls.
+export interface RawEntryPointHint {
+  nodeId: string;
+  kind: EntryPointKind;
+  detail?: string;
+}
+
 export interface ParsedFile {
   filePath: string;
   nodes: GraphNode[];
@@ -32,6 +44,7 @@ export interface ParsedFile {
   // Node ID of this file's `export default`, if any — used to resolve
   // `import Foo from "./foo"` bindings across files.
   defaultExportId?: string;
+  rawEntryPointHints: RawEntryPointHint[];
 }
 
 const parsers: Record<string, () => LanguageParser> = {

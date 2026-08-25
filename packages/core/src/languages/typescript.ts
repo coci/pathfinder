@@ -3,10 +3,12 @@ import path from "node:path";
 import Parser, { type SyntaxNode } from "tree-sitter";
 import TypeScript from "tree-sitter-typescript";
 import JavaScript from "tree-sitter-javascript";
-import type { LanguageParser, ParsedFile, RawImport } from "../parser.js";
+import type { LanguageParser, ParsedFile, RawEntryPointHint, RawImport } from "../parser.js";
 import type { GraphNode, NodeKind } from "../types.js";
 
 const FUNCTION_VALUE_TYPES = new Set(["arrow_function", "function_expression"]);
+// SPEC.md §6 milestone 3: known Express-style HTTP route registration methods.
+const HTTP_ROUTE_METHODS = new Set(["get", "post", "put", "delete", "patch", "all", "use"]);
 
 function sourceHash(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -82,6 +84,96 @@ function collectImports(root: SyntaxNode): RawImport[] {
 interface Extracted {
   node: GraphNode;
   rawCalls: string[];
+  body: SyntaxNode;
+}
+
+// Detects `<receiver>.<httpMethod>(path, ...handlers)` (Express-style routes) anywhere
+// in the file. For an inline handler (arrow/function expression), synthesizes a graph
+// node so entry-point detection has something real to point at — milestone 2's
+// extractor only captured named top-level declarations, not inline call arguments.
+// For a named-reference handler (`app.get("/x", loginHandler)`), no node is created —
+// `loginHandler` is already extracted elsewhere; only a hint naming it is emitted,
+// resolved against the file's own declarations later by entry-points.ts.
+function collectHttpRouteHints(root: SyntaxNode, relativeFilePath: string): { extracted: Extracted[]; hints: RawEntryPointHint[] } {
+  const extracted: Extracted[] = [];
+  const hints: RawEntryPointHint[] = [];
+
+  for (const call of root.descendantsOfType("call_expression")) {
+    const callee = call.childForFieldName("function");
+    if (!callee || callee.type !== "member_expression") continue;
+    const method = callee.childForFieldName("property");
+    if (!method || !HTTP_ROUTE_METHODS.has(method.text)) continue;
+
+    const args = call.childForFieldName("arguments");
+    if (!args) continue;
+    const argList = args.namedChildren;
+    const pathArg = argList.find((a) => a.type === "string");
+    const handlerArg = [...argList].reverse().find((a) => FUNCTION_VALUE_TYPES.has(a.type) || a.type === "identifier");
+    if (!pathArg || !handlerArg) continue;
+
+    const routePath = pathArg.text.slice(1, -1);
+    const detail = `${method.text} ${routePath}`;
+
+    if (FUNCTION_VALUE_TYPES.has(handlerArg.type)) {
+      const id = `${relativeFilePath}#${method.text}:${routePath}`;
+      extracted.push({
+        node: {
+          id,
+          kind: "function",
+          name: detail,
+          filePath: relativeFilePath,
+          calls: [],
+          calledBy: [],
+          sourceHash: sourceHash(handlerArg.text),
+        },
+        rawCalls: collectCallNames(handlerArg),
+        body: handlerArg,
+      });
+      hints.push({ nodeId: id, kind: "http-route", detail });
+    } else {
+      // Named reference — resolved against this file's own declarations later.
+      hints.push({ nodeId: handlerArg.text, kind: "http-route", detail });
+    }
+  }
+
+  return { extracted, hints };
+}
+
+function isRequireMainGuard(ifStmt: SyntaxNode): boolean {
+  const condition = ifStmt.childForFieldName("condition");
+  const binary = condition?.namedChildren.find((c) => c.type === "binary_expression") ?? condition;
+  if (!binary || binary.type !== "binary_expression") return false;
+  const left = binary.childForFieldName("left");
+  const right = binary.childForFieldName("right");
+  return (
+    (left?.text === "require.main" && right?.text === "module") ||
+    (left?.text === "module" && right?.text === "require.main")
+  );
+}
+
+// `if (require.main === module) { fn(); }` (SPEC.md §6 milestone 3, Node CommonJS
+// main-module convention) — flags `fn` if the guard's body is a single call to a
+// top-level function. Arbitrary inline code in the guard isn't synthesized into a
+// node, matching the parser-extension scope decided for this milestone.
+function collectRequireMainHint(root: SyntaxNode): RawEntryPointHint | undefined {
+  for (const stmt of root.namedChildren) {
+    if (stmt.type !== "if_statement" || !isRequireMainGuard(stmt)) continue;
+    const body = stmt.childForFieldName("consequence");
+    const firstStmt = body?.namedChildren[0];
+    const call = firstStmt?.type === "expression_statement" ? firstStmt.namedChildren[0] : undefined;
+    if (call?.type !== "call_expression") continue;
+    const callee = call.childForFieldName("function");
+    if (callee?.type === "identifier") {
+      return { nodeId: callee.text, kind: "cli-main", detail: "require.main === module" };
+    }
+  }
+  return undefined;
+}
+
+// A body that directly references `process.argv` (SPEC.md §6 milestone 3: narrow CLI
+// heuristic; general CLI-framework detection is left to the LLM fallback, milestone 5).
+function referencesProcessArgv(bodyNode: SyntaxNode): boolean {
+  return bodyNode.descendantsOfType("member_expression").some((m) => m.text === "process.argv");
 }
 
 function extractFromDeclaration(
@@ -103,6 +195,7 @@ function extractFromDeclaration(
       sourceHash: sourceHash(decl.text),
     },
     rawCalls: collectCallNames(body),
+    body,
   };
 }
 
@@ -182,6 +275,22 @@ function walkTopLevel(root: SyntaxNode, relativeFilePath: string): WalkResult {
   return { extracted: results, defaultExportId };
 }
 
+// `main()` convention + `process.argv` heuristic (SPEC.md §6 milestone 3): a top-level
+// function literally named "main", or one whose own body references `process.argv`
+// directly.
+function collectDeclarationEntryPointHints(extracted: Extracted[]): RawEntryPointHint[] {
+  const hints: RawEntryPointHint[] = [];
+  for (const { node, body } of extracted) {
+    if (node.kind !== "function") continue;
+    if (node.name === "main") {
+      hints.push({ nodeId: node.id, kind: "cli-main", detail: "main()" });
+    } else if (referencesProcessArgv(body)) {
+      hints.push({ nodeId: node.id, kind: "cli-arg-parser", detail: "process.argv" });
+    }
+  }
+  return hints;
+}
+
 export function createTypeScriptParser(): LanguageParser {
   return {
     language: "typescript",
@@ -194,14 +303,25 @@ export function createTypeScriptParser(): LanguageParser {
 
       const { extracted, defaultExportId } = walkTopLevel(tree.rootNode, relativeFilePath);
       const imports = collectImports(tree.rootNode);
+      const { extracted: routeExtracted, hints: routeHints } = collectHttpRouteHints(tree.rootNode, relativeFilePath);
+      const requireMainHint = collectRequireMainHint(tree.rootNode);
+      const declarationHints = collectDeclarationEntryPointHints(extracted);
+
+      const allExtracted = [...extracted, ...routeExtracted];
+      const rawEntryPointHints = [
+        ...routeHints,
+        ...declarationHints,
+        ...(requireMainHint ? [requireMainHint] : []),
+      ];
 
       return {
         filePath: relativeFilePath,
-        nodes: extracted.map((e) => e.node),
+        nodes: allExtracted.map((e) => e.node),
         edges: [],
-        rawCalls: Object.fromEntries(extracted.map((e) => [e.node.id, e.rawCalls])),
+        rawCalls: Object.fromEntries(allExtracted.map((e) => [e.node.id, e.rawCalls])),
         imports,
         defaultExportId,
+        rawEntryPointHints,
       };
     },
   };
