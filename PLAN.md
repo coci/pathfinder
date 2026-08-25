@@ -320,9 +320,95 @@ Wire up `flow-tracer` and `step-describer` as real Claude Code agents.
   matching the stub file's own milestone-6 annotation rather than pulling that work
   forward.
 
-## Milestone 6 — Incremental updates ⬜ Not started
+## Milestone 6 — Incremental updates ✅ Done
 
 Source hashing, diffing, skip-unchanged logic.
+
+- [x] Resolved an open design question before implementing: SPEC.md §4.5 says "re-parse
+      changed files only," but `buildGraph()` needs every file's `ParsedFile` to resolve
+      cross-file call edges (import resolution scans the whole project), so a literal
+      partial re-parse would need its own `ParsedFile` cache with invalidation. User
+      chose to keep `scan` always doing a full re-parse/rebuild (tree-sitter is cheap;
+      not the actual cost driver) and to put all the skip-logic on the LLM half instead —
+      matching §4.5's actual stated goal ("only send changed nodes to step-describer").
+- [x] `packages/core/src/diff.ts` (new):
+      - `diffGraphs(previous: Graph | undefined, next: Graph): GraphDiff` — compares
+        `sourceHash` per node id between two graphs, returning `changedNodeIds` /
+        `addedNodeIds` / `removedNodeIds`. `previous: undefined` (first-ever run) makes
+        every node count as added, preserving pre-milestone-6 "describe everything"
+        behavior with no special-casing at the call site.
+      - `carryForwardSummaries(previous, next, diff)` — copies `.summary` onto `next`'s
+        nodes for anything not in `changedNodeIds`/`addedNodeIds`, so only actually-dirty
+        nodes ever need `step-describer`.
+      - `diffFlows(previousFlows, candidates, graphDiff)` — classifies each fresh
+        `CandidateFlow` against the previous run's kept `Flow`s by comparing step
+        sequences: exact match + no touched node → `"unchanged"` (skip flow-tracer
+        entirely); exact match but touches a changed/added/removed node → `"needs-review"`
+        (flow-tracer may just refresh wording, per SPEC.md §4.5, rather than re-deciding
+        from scratch); no structural match at all (new candidate, or restructured) →
+        `"regenerate"` (full judgment, same as a first-ever run).
+- [x] `packages/core/src/flows.ts` — `buildFlows(judgments, carryForward?)` extended
+      with an optional `carryForward: Flow[]` parameter: previous flows to include as-is,
+      *unless* a judgment's candidate step sequence matches one (a judgment — kept with
+      fresh wording, or discarded — always supersedes the carried-forward version it was
+      judged against, whether or not flow-tracer was actually asked to reconsider that
+      exact candidate). Carried-forward ids are reserved before assigning new-judgment
+      ids, so a fresh judgment reclaims its old flow's id rather than colliding into a
+      `-2` suffix.
+- [x] `packages/core/src/index.ts` — exports `diff.js`.
+- [x] `packages/cli/src/index.ts`:
+      - `runScan` now loads the previous `.pf/graph.json`/`.pf/flows.json` if present,
+        runs `diffGraphs`/`carryForwardSummaries`/`diffFlows`, writes `.pf/flows.json`
+        itself with unchanged/needs-review flows already carried forward (so a run that
+        touches nothing produces a fully-valid `flows.json` with zero LLM calls), and
+        writes the new `.pf/diff-overlay.json` (SPEC.md §3's already-named, already-
+        gitignored scratch file) summarizing exactly what needs LLM attention:
+        `changedNodeIds`/`addedNodeIds`/`removedNodeIds`, `unchangedFlowCount`, and the
+        full `needsReviewFlows`/`newFlows` entries (each carrying its `candidate` and,
+        for needs-review, the `previousFlow` being reconsidered).
+      - `runDescribe` now reads the `.pf/flows.json` `scan` already wrote and passes its
+        flows as `buildFlows`'s `carryForward` argument, so a `describe` call only
+        carrying judgments for the dirty subset still produces a complete `flows.json`
+        rather than dropping every flow nothing was said about.
+- [x] `commands/pathfinder.md` — rewritten to read `.pf/diff-overlay.json` and dispatch
+      only `changedNodeIds`/`addedNodeIds` to `step-describer` and only
+      `newFlows`/`needsReviewFlows` candidates to `flow-tracer` (passing `previousFlow`
+      along for needs-review so the agent can choose to just refresh wording); skips
+      both agents and `describe` entirely when the overlay shows nothing dirty. Notes
+      that a discarded (`keep: false`) candidate has no previous-flow record to diff
+      against, so it's re-judged every run it still appears in — expected, since
+      SPEC.md's incremental-updates section doesn't call for tracking discard decisions.
+- [x] Tests: 12 new cases in `diff.test.ts` (`diffGraphs` first-run/changed/unchanged/
+      added/removed; `carryForwardSummaries` carries-forward/drops-on-change/drops-on-add;
+      `diffFlows` all three statuses plus the no-previous-flows case) + 3 new cases in
+      `flows.test.ts` (carry-forward included untouched, judgment supersedes a
+      carried-forward flow reclaiming its id, discard judgment drops a carried-forward
+      flow). 61/61 tests passing across `packages/core`.
+- [x] End-to-end smoke test against a real CLI (not just unit tests), 4-file Express
+      fixture (same shape as milestones 4–5's): first `scan` → `describe` (1 flow kept,
+      1 discarded, matching milestone 5's smoke test); edited one file
+      (`db.ts#findUserByEmail`, added a `console.log`); second `scan` correctly reported
+      only 1 node needing `step-describer` and classified the touching candidate
+      `needs-review` while carrying its previous (now-stale-worded) flow forward into
+      `flows.json` untouched; `describe` with a fresh judgment for just that candidate
+      correctly overwrote the stale description while reusing the same flow id; a third
+      `scan` with **no** file changes correctly reported 0 dirty nodes and 1 `unchanged`
+      flow, with `flows.json` already complete and correct with zero LLM calls needed.
+
+### Notes / deviations from the original milestone-6 plan
+
+- A discarded candidate (flow-tracer said `keep: false`) has no persisted record in
+  `flows.json` to diff future runs against, so `diffFlows` always classifies it
+  `"regenerate"` again next time it's produced as a candidate — verified in the smoke
+  test (the `issueToken` branch stayed `"regenerate"` across all three scans). This
+  means discarded candidates are the one case not actually skippable yet; not fixing it
+  since SPEC.md §4.5 only asks for skip-logic around kept nodes/flows, not discard
+  memoization.
+- `.pf/diff-overlay.json` intentionally duplicates each `FlowDiffEntry`'s full
+  `candidate`/`previousFlow` rather than just node-id lists, so the orchestrating
+  command (and, transitively, the agents it dispatches to) never has to re-cross-
+  reference `.pf/intermediate/candidate-flows.json` or the old `flows.json` to reconstruct
+  what changed — everything needed to act is already inline in the overlay.
 
 ## Milestone 7 — Dashboard MVP ⬜ Not started
 

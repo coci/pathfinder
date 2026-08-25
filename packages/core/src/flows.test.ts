@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyNodeSummaries, buildFlows } from "./flows.js";
 import type { CandidateFlow } from "./flow-tracer.js";
-import type { Graph, GraphNode } from "./types.js";
+import type { Flow, Graph, GraphNode } from "./types.js";
 
 function node(partial: Partial<GraphNode> & Pick<GraphNode, "id">): GraphNode {
   return {
@@ -74,5 +74,56 @@ describe("buildFlows", () => {
 
   it("throws if a kept judgment is missing name or description", () => {
     expect(() => buildFlows([{ candidate, keep: true }])).toThrow();
+  });
+
+  it("includes carried-forward flows untouched when no judgment supersedes them", () => {
+    const previous: Flow = {
+      id: "flow-old",
+      name: "Old Flow",
+      description: "Existing.",
+      entryPoint: "x",
+      steps: [{ nodeId: "x", order: 1 }],
+    };
+    const flows = buildFlows([], [previous]);
+    expect(flows.flows).toEqual([previous]);
+  });
+
+  it("lets a judgment supersede a carried-forward flow with the same candidate steps", () => {
+    const previous: Flow = {
+      id: "flow-user-login",
+      name: "User Login",
+      description: "Stale description.",
+      entryPoint: "a",
+      steps: [{ nodeId: "a", order: 1 }, { nodeId: "b", order: 2 }, { nodeId: "c", order: 3 }],
+    };
+    const flows = buildFlows(
+      [{ candidate, keep: true, name: "User Login", description: "Fresh description." }],
+      [previous],
+    );
+    expect(flows.flows).toEqual([
+      {
+        id: "flow-user-login",
+        name: "User Login",
+        description: "Fresh description.",
+        entryPoint: "a",
+        steps: [
+          { nodeId: "a", order: 1 },
+          { nodeId: "b", order: 2 },
+          { nodeId: "c", order: 3 },
+        ],
+      },
+    ]);
+  });
+
+  it("drops a carried-forward flow when its candidate is superseded by a discard judgment", () => {
+    const previous: Flow = {
+      id: "flow-user-login",
+      name: "User Login",
+      description: "Stale.",
+      entryPoint: "a",
+      steps: [{ nodeId: "a", order: 1 }, { nodeId: "b", order: 2 }, { nodeId: "c", order: 3 }],
+    };
+    const flows = buildFlows([{ candidate, keep: false }], [previous]);
+    expect(flows.flows).toEqual([]);
   });
 });

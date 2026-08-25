@@ -64,9 +64,22 @@ function uniqueId(slug: string, used: Set<string>): string {
 // dataAccess-eligible edges is deliberately NOT done here — reads/writes/deletes
 // classification is milestone 9 scope (SPEC.md §4.4); steps carry only nodeId/order
 // until then.
-export function buildFlows(judgments: FlowJudgment[]): Flows {
-  const usedIds = new Set<string>();
-  const flows: Flow[] = [];
+//
+// `carryForward` (SPEC.md §6 milestone 6 / §4.5) is the set of previous flows to include
+// as-is when no judgment supersedes them — typically candidates diff.ts classified
+// "unchanged" (never sent to flow-tracer at all) plus any "needs-review" candidates
+// flow-tracer didn't return a fresh judgment for (reviewed but left as-is). A judgment
+// whose candidate step sequence matches a carried-forward flow's steps always takes
+// precedence over it (kept-with-refreshed-wording, or discarded), whether or not
+// flow-tracer was actually asked to reconsider that exact candidate. Ids already used by
+// a carried-forward flow are reserved first, so a newly-judged flow that happens to
+// slugify to the same id gets the "-2" suffix instead of colliding.
+export function buildFlows(judgments: FlowJudgment[], carryForward: Flow[] = []): Flows {
+  const supersededStepKeys = new Set(judgments.map((j) => j.candidate.steps.join(">")));
+  const survivingCarryForward = carryForward.filter((f) => !supersededStepKeys.has(f.steps.map((s) => s.nodeId).join(">")));
+
+  const usedIds = new Set(survivingCarryForward.map((f) => f.id));
+  const flows: Flow[] = [...survivingCarryForward];
 
   for (const judgment of judgments) {
     if (!judgment.keep) continue;
