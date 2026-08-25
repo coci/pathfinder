@@ -209,19 +209,29 @@ Flow list + step view reading a static fixture (before wiring to the real pipeli
 
 Plus the structural graph secondary view.
 
-## Milestone 9 — Post-commit hook + config ⬜ Not started
+## Milestone 9 — Data model & state-mutation tracking ⬜ Not started
+
+Parse ORM schema (Prisma file / decorator-based entity classes) into `kind: "model"`
+graph nodes; classify recognized ORM query calls as `reads`/`writes`/`deletes` edges
+against those models; surface each flow step's `dataAccess` in the dashboard's step side
+panel and give model nodes distinct treatment in the structural graph. Deliberately
+sequenced after the dashboard MVP (milestones 7–8) so there's a real UI to design the
+surfacing against. Design captured in `SPEC.md` §4.2, §4.4, §4.7, §6 (this milestone),
+§7 (open question on ORM coverage / raw-SQL parsing) — added 2026-08-25, no code yet.
+
+## Milestone 10 — Post-commit hook + config ⬜ Not started
 
 Real `manual`/`auto` mode logic in `hooks/post-commit.sh` and `.pf/config.json`.
 
-## Milestone 10 — `pathfinder-viewer` npx package ⬜ Not started
+## Milestone 11 — `pathfinder-viewer` npx package ⬜ Not started
 
 Standalone static viewer, no plugin/API key required.
 
-## Milestone 11 — `/pathfinder-export` ⬜ Not started
+## Milestone 12 — `/pathfinder-export` ⬜ Not started
 
 Static docs site generator.
 
-## Milestone 12 — Polish ⬜ Not started
+## Milestone 13 — Polish ⬜ Not started
 
 Multi-language support beyond TS/JS, monorepo path scoping, `/pathfinder-explain`,
 README, install script.

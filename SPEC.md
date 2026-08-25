@@ -182,6 +182,9 @@ flows/descriptions are low quality because nothing does.
 | Assign architectural layer (API/Service/Data/UI/Utility) | | ✅ (or heuristic first pass + LLM refine) |
 | Detect what changed since last run (fingerprint diff) | ✅ | |
 | Merge/write final JSON | ✅ | |
+| Parse ORM schema (Prisma file / decorator-based entity classes) into model nodes | ✅ | |
+| Classify a query call (`prisma.user.create`, `Model.findOneAndDelete`, etc.) as reads/writes/deletes against a known model | ✅ (method-name heuristic table) | fallback for unrecognized ORM/query patterns |
+| Summarize a step's data access in plain English for display (e.g. "creates a new User") | | ✅ |
 
 ### 4.3 Multi-agent breakdown (Claude Code agents)
 
@@ -209,7 +212,7 @@ job and its own prompt file under `agents/`:
   "nodes": [
     {
       "id": "src/auth/login.ts#loginUser",
-      "kind": "function", // function | class | method
+      "kind": "function", // function | class | method | model
       "name": "loginUser",
       "filePath": "src/auth/login.ts",
       "layer": "Service",
@@ -217,13 +220,64 @@ job and its own prompt file under `agents/`:
       "calls": ["src/db/users.ts#findUserByEmail", "src/auth/tokens.ts#issueToken"],
       "calledBy": ["src/routes/auth.ts#postLogin"],
       "sourceHash": "a1b2c3..." // for incremental re-description
+    },
+    {
+      "id": "src/db/users.ts#findUserByEmail",
+      "kind": "function",
+      "name": "findUserByEmail",
+      "filePath": "src/db/users.ts",
+      "layer": "Data",
+      "summary": "Looks up a user by email address.",
+      "calls": [],
+      "calledBy": ["src/auth/login.ts#loginUser"],
+      "sourceHash": "d4e5f6..."
+    },
+    {
+      "id": "prisma/schema.prisma#User",
+      "kind": "model",
+      "name": "User",
+      "filePath": "prisma/schema.prisma",
+      "layer": "Data",
+      "tableName": "users",
+      "fields": [
+        { "name": "id", "type": "String" },
+        { "name": "email", "type": "String" },
+        { "name": "passwordHash", "type": "String" }
+      ],
+      "calls": [],
+      "calledBy": [],
+      "sourceHash": "b7c8d9..."
     }
   ],
   "edges": [
-    { "from": "src/routes/auth.ts#postLogin", "to": "src/auth/login.ts#loginUser", "type": "calls" }
+    { "from": "src/routes/auth.ts#postLogin", "to": "src/auth/login.ts#loginUser", "type": "calls" },
+    { "from": "src/db/users.ts#findUserByEmail", "to": "prisma/schema.prisma#User", "type": "reads" }
   ]
 }
 ```
+
+`kind: "model"` nodes represent an ORM entity/table (§4.2's new schema-parsing row) and
+carry two additional optional fields not used by other kinds: `fields` (best-effort
+ORM-reported field name/type pairs) and `tableName` (the underlying table/collection
+name, when it differs from the model's code-level name). `EdgeType` extends from just
+`"calls"` to `"calls" | "reads" | "writes" | "deletes"` — a `reads`/`writes`/`deletes`
+edge always goes from a `function`/`method` node to a `model` node, and a single pair of
+nodes may have more than one such edge (a function that both reads and writes the same
+model gets two edges). Edges are classified via a static per-ORM method-name lookup
+table (§4.2) — e.g. for Prisma, `findUnique`/`findMany`/`findFirst`/`count` → `reads`,
+`create`/`createMany`/`upsert`/`update`/`updateMany` → `writes`,
+`delete`/`deleteMany` → `deletes`; similar tables cover TypeORM/Mongoose/Sequelize's
+common method names — not general SQL/data-flow analysis.
+
+Known limitations of this milestone (deliberately out of scope, not solved later within
+it — see the open question in §7 for whether to revisit): no raw SQL / query-builder
+string parsing, only direct ORM method calls on a recognized model reference are
+classified; no cross-model relation/cascade traversal (e.g. touching `Order` is not
+automatically understood to cascade to `OrderItem` via a foreign key) — each edge
+reflects only the model directly referenced in the call. Prisma's `schema.prisma` is
+parsed with its own lightweight parser (it's a declarative DSL, not TS/JS, so
+tree-sitter's TS/JS grammar doesn't apply) — the first ORM/schema-specific parser in the
+project, establishing the pattern any future schema format would follow.
 
 ```jsonc
 // .pf/flows.json
@@ -238,7 +292,11 @@ job and its own prompt file under `agents/`:
       "steps": [
         { "nodeId": "src/routes/auth.ts#postLogin", "order": 1 },
         { "nodeId": "src/auth/login.ts#loginUser", "order": 2 },
-        { "nodeId": "src/db/users.ts#findUserByEmail", "order": 3 },
+        {
+          "nodeId": "src/db/users.ts#findUserByEmail",
+          "order": 3,
+          "dataAccess": [{ "modelId": "prisma/schema.prisma#User", "operation": "reads" }]
+        },
         { "nodeId": "src/auth/tokens.ts#issueToken", "order": 4 }
       ]
     }
@@ -247,7 +305,12 @@ job and its own prompt file under `agents/`:
 ```
 
 (Node-level `summary` is looked up from `graph.json` by `nodeId` when rendering a step —
-flows.json does not duplicate descriptions.)
+flows.json does not duplicate descriptions. `dataAccess` is the one exception to that
+rule: it's derived from the step node's outgoing `reads`/`writes`/`deletes` edges at
+flow-build time and inlined directly onto the step, since it's flow-specific enough — a
+node can be part of multiple flows and its data access is worth seeing per-step without
+a second graph.json lookup — to warrant duplication, unlike the purely node-level
+`summary`.)
 
 ### 4.5 Incremental updates
 
@@ -290,10 +353,15 @@ flows.json does not duplicate descriptions.)
   - Horizontal step-by-step diagram (step 1 → step 2 → ... → step N), each step showing
     function/class name + file path
   - Clicking a step opens a side panel with that node's plain-English summary, its file
-    location, and quick links to its callers/callees in the structural graph
+    location, quick links to its callers/callees in the structural graph, and — when the
+    step has a `dataAccess` entry — a "Data touched" section listing the models it
+    reads/writes/deletes, each linking to that model's node (showing its `fields`) in
+    the structural graph
 - **Secondary view: Structural graph.** Full call graph, pannable/zoomable/searchable,
   color-coded by architectural layer — this is the Understand-Anything-style view, kept
-  as a supporting/secondary tab, not the default landing experience.
+  as a supporting/secondary tab, not the default landing experience. `model` nodes get a
+  distinct visual treatment (shape/style, not a layer color) so schema entities read as
+  a different kind of thing from functions/classes/methods at a glance.
 - **Static export** (`/pathfinder-export`): Pathfinder-specific feature not in
   Understand-Anything — bundles the current graph + flows into a static, hostable HTML
   site (e.g. deployable to GitHub Pages/Vercel) so the flow documentation can serve as
@@ -331,11 +399,18 @@ flows.json does not duplicate descriptions.)
 7. **Dashboard MVP**: flow list + step view reading a static `graph.json`/`flows.json`
    fixture (before wiring to the real pipeline) to iterate on UX fast.
 8. **Wire dashboard to real pipeline output**; add the structural graph secondary view.
-9. **Post-commit hook** + `.pf/config.json` for `manual`/`auto` mode.
-10. **`pathfinder-viewer` npx package** — standalone static viewer, no plugin/API key
+9. **Data model & state-mutation tracking**: parse ORM schema (Prisma file /
+   decorator-based entity classes) into `kind: "model"` graph nodes; classify recognized
+   ORM query calls as `reads`/`writes`/`deletes` edges against those models (§4.2, §4.4);
+   surface each flow step's `dataAccess` in the dashboard's step side panel and give
+   model nodes distinct treatment in the structural graph (§4.7). Deferred until after
+   the dashboard MVP (milestone 7–8) exists, so there's a real UI to design the
+   surfacing against rather than building extraction blind.
+10. **Post-commit hook** + `.pf/config.json` for `manual`/`auto` mode.
+11. **`pathfinder-viewer` npx package** — standalone static viewer, no plugin/API key
     required.
-11. **`/pathfinder-export`** static docs site generator.
-12. **Polish**: multi-language support beyond the first language, monorepo path
+12. **`/pathfinder-export`** static docs site generator.
+13. **Polish**: multi-language support beyond the first language, monorepo path
     scoping (`/pathfinder src/subdir`), `/pathfinder-explain`, README, install script.
 
 ---
@@ -350,3 +425,7 @@ flows.json does not duplicate descriptions.)
 - Whether `/pathfinder-export`'s static site should be a custom-built static site or lean
   on an existing static site generator (e.g. output Markdown + use something like
   Docusaurus/VitePress under the hood) — worth a quick spike before committing.
+- Which ORMs beyond Prisma/TypeORM/Mongoose/Sequelize (milestone 9, §4.2/§4.4) are worth
+  first-class method-name classification tables, and whether raw-SQL / query-builder
+  string parsing is ever worth adding given the added complexity versus the ORM-only
+  cases already covering the common case.
