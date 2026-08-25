@@ -7,7 +7,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildGraph, DEFAULT_CONFIG, getParser, resolveEntryPoints, scanProject, type PathfinderConfig } from "@pathfinder/core";
+import {
+  buildGraph,
+  DEFAULT_CONFIG,
+  getParser,
+  resolveEntryPoints,
+  scanProject,
+  traceFlows,
+  type PathfinderConfig,
+} from "@pathfinder/core";
 
 const [, , subcommand, ...args] = process.argv;
 
@@ -34,10 +42,24 @@ function runScan(targetArg: string | undefined): void {
   fs.mkdirSync(pfDir, { recursive: true });
   fs.writeFileSync(path.join(pfDir, "graph.json"), `${JSON.stringify(graph, null, 2)}\n`);
 
+  // SPEC.md §6 milestone 4: deterministic candidate-flow tracing. Not written to
+  // flows.json yet — that file only exists once flow-tracer's LLM half (milestone 5)
+  // has named/filtered/described candidates. Written under .pf/intermediate/ (local
+  // scratch, gitignored per SPEC.md §3) purely so this milestone's output is
+  // inspectable without a debugger.
+  const candidateFlows = traceFlows(graph);
+  const intermediateDir = path.join(pfDir, "intermediate");
+  fs.mkdirSync(intermediateDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(intermediateDir, "candidate-flows.json"),
+    `${JSON.stringify(candidateFlows, null, 2)}\n`,
+  );
+
   const entryPointCount = graph.nodes.filter((n) => n.isEntryPoint).length;
   console.error(
     `pathfinder scan: wrote .pf/graph.json (${graph.nodes.length} nodes, ${graph.edges.length} edges, ` +
-      `${entryPointCount} entry points) from ${files.length} files.`,
+      `${entryPointCount} entry points) from ${files.length} files; ` +
+      `traced ${candidateFlows.length} candidate flows to .pf/intermediate/candidate-flows.json.`,
   );
 }
 

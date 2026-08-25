@@ -189,9 +189,54 @@ reserves the LLM fallback for ambiguous/custom patterns for milestone 5).
   entry-point flags in this milestone — only the last handler-shaped argument is treated
   as "the" entry point, per the scope decided during planning.
 
-## Milestone 4 — Flow tracing (deterministic half) ⬜ Not started
+## Milestone 4 — Flow tracing (deterministic half) ✅ Done
 
 Graph walk from entry points → candidate step sequences, no LLM involved yet.
+
+- [x] `packages/core/src/flow-tracer.ts` (new) — `traceFlows(graph, options?)`: DFS from
+      every `isEntryPoint` node, following `calls` edges, emitting one `CandidateFlow`
+      (`{ entryPoint, steps: string[] }`) per root-to-leaf traversal. A path terminates
+      when the current node has no further (resolvable) outgoing calls, when the next
+      call would revisit a node already on the current path (direct/mutual recursion —
+      tracked via a per-path `visited` set, not a graph-global one, so the same node can
+      legitimately appear in sibling branches), or at a `maxDepth` safety cap (default
+      50). `CandidateFlow` is deliberately not `Flow` — no `id`/`name`/`description`,
+      since judging/naming/describing a candidate is milestone 5's LLM job (`SPEC.md`
+      §4.2); this milestone only proves the walk produces sensible chains.
+- [x] `packages/core/src/index.ts` — exports `flow-tracer.js`.
+- [x] `packages/cli/src/index.ts` — `runScan` now also calls `traceFlows(graph)` after
+      entry-point resolution and writes the result to
+      `.pf/intermediate/candidate-flows.json` (local scratch, already gitignored per
+      `SPEC.md` §3) purely so this milestone's output is inspectable; `trace` was
+      deliberately *not* added as a new CLI subcommand since `SPEC.md` §3 fixes the
+      subcommand list at `scan|diff|describe|export` and candidate flows aren't a
+      user-facing artifact until `flows.json` exists in milestone 5.
+- [x] Tests: 9 new cases in `flow-tracer.test.ts` — linear chain, branching (multiple
+      candidates per entry point when a node calls >1 function), direct recursion,
+      mutual recursion, entry point with no calls, multiple independent entry points,
+      dangling/unresolved call IDs ignored, no-entry-points graph, custom `maxDepth`
+      cap. 40/40 tests passing across `packages/core`.
+- [x] End-to-end smoke test: hand-written 4-file Express-style fixture
+      (`post:/login` → `loginUser` → `findUserByEmail` / `issueToken`) — `pathfinder
+      scan` traced 2 candidate flows from the 1 entry point, one per sibling call inside
+      `loginUser`, matching the actual (non-nested, sequential-sibling-call) shape of the
+      call graph — confirmed this is correct given the graph can't distinguish
+      "sequential calls" from "branching calls" without control-flow analysis, which is
+      out of scope.
+- [x] Regression check: re-ran the milestone-2/3 dogfood scan (`packages/core` itself) —
+      0 entry points, 0 candidate flows, consistent with milestone 3's regression result.
+
+### Notes / deviations from the original milestone-4 plan
+
+- Cycle detection uses a *per-path* visited set (cloned on each branch), not one shared
+  set across the whole DFS — necessary so that a node reachable via two different
+  sibling branches from the same ancestor isn't incorrectly treated as already visited
+  in a branch it was never actually on.
+- No flow deduplication beyond what the per-path visited-set/maxDepth guards already
+  provide — a diamond-shaped call graph (two different paths converging on the same
+  downstream node) legitimately produces two candidates sharing a common suffix; SPEC.md
+  doesn't ask for path-merging and milestone 5's LLM filtering is the intended place to
+  collapse or discard uninteresting candidates.
 
 ## Milestone 5 — LLM integration ⬜ Not started
 
