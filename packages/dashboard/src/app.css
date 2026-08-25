@@ -24,6 +24,9 @@ body {
 }
 
 .app__header {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
   padding: 0.75rem 1.25rem;
   border-bottom: 1px solid var(--border);
 }
@@ -33,11 +36,52 @@ body {
   font-size: 1.1rem;
 }
 
+.app__tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.app__tab {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.app__tab:hover {
+  background: var(--bg-panel);
+}
+
+.app__tab--selected {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.app__fixture-banner {
+  margin-left: auto;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.app__fixture-banner code {
+  background: var(--bg-panel);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+}
+
 .app__body {
   flex: 1;
   display: grid;
   grid-template-columns: 220px 1fr 320px;
   min-height: 0;
+}
+
+.app__body--graph {
+  grid-template-columns: 1fr;
 }
 
 /* FlowList */
@@ -207,6 +251,60 @@ body {
   margin: 0 0 1rem;
 }
 
+/* StructuralGraph */
+.structural-graph {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.structural-graph__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.structural-graph__toolbar input[type="search"] {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  width: 240px;
+  background: #fff;
+  color: inherit;
+}
+
+.structural-graph__legend {
+  display: flex;
+  gap: 0.9rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.structural-graph__legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.structural-graph__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.structural-graph__canvas {
+  flex: 1;
+  min-height: 0;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --border: #33363b;
@@ -225,5 +323,14 @@ body {
 
   .flow-list__item:hover {
     background: #26282b;
+  }
+
+  .structural-graph__toolbar input[type="search"] {
+    background: #17181a;
+    border-color: var(--border);
+  }
+
+  :root {
+    --rf-node-bg: #17181a;
   }
 }

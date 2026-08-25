@@ -464,9 +464,90 @@ Flow list + step view reading a static fixture (before wiring to the real pipeli
   explicitly called out as milestone 8 scope in a code comment rather than left
   unexplained.
 
-## Milestone 8 — Wire dashboard to real pipeline output ⬜ Not started
+## Milestone 8 — Wire dashboard to real pipeline output ✅ Done
 
 Plus the structural graph secondary view.
+
+- [x] Resolved an open design question before implementing: the *real* read-only static
+      file server described in SPEC.md §4.7 ("no server-side code ships") is explicitly
+      milestone 10/11 scope (`packages/viewer`'s own stub cites milestone 10; PLAN.md
+      calls it milestone 11) — building it now would mean redoing this milestone's data
+      layer twice. User chose to keep using the existing Vite dev server for this
+      milestone: a dev-only middleware serves real `.pf/*.json` off disk at fixed URLs
+      (`/api/graph.json`, `/api/flows.json`) that the app fetches — the same URLs and
+      fetch code will keep working unchanged once milestone 10/11's standalone server
+      serves the same static files from a different process behind the same paths.
+- [x] `packages/dashboard/vite.config.ts` — new `pfDataMiddleware()` dev-server plugin:
+      serves `.pf/graph.json`/`.pf/flows.json` from a configurable project root
+      (`PATHFINDER_PROJECT_ROOT` env var, defaults to cwd) at `/api/graph.json` /
+      `/api/flows.json`; 404s if the file doesn't exist yet (no `/pathfinder` run).
+      Dev-only by design — does nothing in `vite build`, matching the "no server-side
+      code ships" constraint a production dashboard bundle must satisfy.
+- [x] `packages/dashboard/src/useGraphData.ts` (new) — fetches both endpoints on mount,
+      falls back to the milestone-7 static fixture on a 404 or network/parse error
+      (dashboard opened against a project with no `.pf/` yet, or a standalone production
+      build with no dev-server middleware behind it) rather than showing an error state.
+      Returns `isFixture` so the UI can tell the user they're looking at sample data.
+- [x] `packages/dashboard/src/components/StructuralGraph.tsx` (new) — secondary view
+      (SPEC.md §4.7): full call graph via **React Flow** (`reactflow` + `@dagrejs/dagre`
+      for auto-layout, added as new dependencies), pannable/zoomable (React Flow
+      defaults), a search box that dims non-matching nodes by name/file path, and a
+      layer-color legend (API/Service/Data/UI/Utility, each a fixed color, unrecognized/
+      missing layer falls back to a neutral gray). `model`-node distinct styling
+      (SPEC.md §4.4) is not implemented — `NodeKind` doesn't include `"model"` until
+      milestone 9 adds ORM schema parsing, so there's nothing to style differently yet.
+- [x] `packages/dashboard/src/App.tsx` — added a two-tab header (Flows / Structural
+      Graph) instead of always rendering the flow view; switched from the milestone-7
+      hardcoded fixture import to `useGraphData()`; added a fixture-mode banner ("Showing
+      sample data — run `/pathfinder`...") shown whenever real `.pf/` data isn't found.
+- [x] `packages/dashboard/src/app.css` — tab styling, fixture banner, and
+      `.structural-graph` layout (toolbar with search + legend, full-height canvas),
+      plus a dark-mode React-Flow node background variable.
+- [x] `commands/pathfinder-dashboard.md` — rewritten from stub into real instructions:
+      run via `PATHFINDER_PROJECT_ROOT=<path> pnpm --filter @pathfinder/dashboard dev`,
+      explains the fixture fallback, and explicitly notes this launches the dev server
+      (requiring this repo's own pnpm workspace), not the milestone 11 standalone
+      zero-install viewer.
+- [x] Fixed a real latent gap surfaced while wiring this up: `packages/dashboard` had no
+      `@types/react`/`@types/react-dom`, and `vite build` (esbuild, transpile-only) was
+      silently never type-checking any JSX in the package, including milestone 7's own
+      `StepPanel.tsx` — `tsc -p tsconfig.json --noEmit` fully failed before this fix.
+      Added both `@types/react`/`@types/react-dom` (pinned to `^18` to match the
+      installed React 18, not the `^19` pnpm resolved by default) and changed
+      `packages/dashboard`'s `build` script to `tsc -p tsconfig.json --noEmit && vite
+      build` so a real type error fails the build going forward, matching every other
+      package's convention of `build` actually type-checking.
+- [x] Verified: `pnpm -r build` (with the new type-check step) and `pnpm -r test` both
+      pass across all 5 packages (61 core tests unaffected).
+- [x] End-to-end smoke test against real CLI output (not just the fixture): ran
+      `pathfinder scan` + `pathfinder describe` against a hand-written 4-file Express
+      fixture (same shape as milestones 4–8's), started the dashboard dev server with
+      `PATHFINDER_PROJECT_ROOT` pointed at it, and confirmed via `curl` that
+      `/api/graph.json` and `/api/flows.json` correctly served that project's real scan
+      output (not the fixture) — e.g. `flow-user-login`'s real generated data, not the
+      static sample's.
+
+### Notes / deviations from the original milestone-8 plan
+
+- **Visual/browser verification gap, called out explicitly rather than silently
+  skipped**: the `claude-in-chrome` browser extension was disconnected for this entire
+  implementation pass (unlike milestone 7, where it worked and screenshots were taken)
+  and reconnection attempts during the session didn't resolve it. Correctness was
+  verified via `tsc --noEmit` (real type errors, not just `vite build`'s transpile-only
+  pass), `vite build` succeeding, and `curl` against the running dev server confirming
+  the real-data path serves correct JSON — but the new tabs UI and the React Flow
+  structural graph's actual on-screen rendering (container sizing, dagre layout
+  visually making sense, search-dimming behavior, legend/toolbar layout) were **not**
+  visually confirmed in a live browser this pass. User explicitly chose to proceed and
+  commit on this static verification rather than block further on the extension.
+  Recommend a follow-up visual check (`pnpm --filter @pathfinder/dashboard dev`, open
+  both tabs) next time a browser session is available, before relying on this view for
+  anything user-facing.
+- React Flow's node `data`/`nodeTypes` typing required a couple of real fixes beyond
+  what `vite build` alone would have caught (an invalid `children: undefined` property
+  on the `Node` object, an implicit-`any` custom node-renderer parameter) — only visible
+  once `@types/react`/`tsc --noEmit` were actually wired in, reinforcing that the
+  type-check gap fixed this milestone was worth fixing now rather than deferring.
 
 ## Milestone 9 — Data model & state-mutation tracking ⬜ Not started
 
