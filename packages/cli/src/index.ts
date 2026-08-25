@@ -3,11 +3,34 @@
 // (via their command markdown files under commands/) and by hooks/post-commit.sh,
 // which per SPEC.md §4.6 must shell out to a plain Node CLI rather than an
 // interactive agent session. Subcommands land alongside their pipeline stage
-// milestones (SPEC.md §6); this is a structural stub only.
+// milestones (SPEC.md §6).
+
+import fs from "node:fs";
+import path from "node:path";
+import { buildGraph, getParser, scanProject } from "@pathfinder/core";
 
 const [, , subcommand, ...args] = process.argv;
 
 const subcommands = new Set(["scan", "diff", "describe", "export"]);
+
+function runScan(targetArg: string | undefined): void {
+  const rootDir = path.resolve(targetArg ?? ".");
+  const parser = getParser("typescript");
+
+  const files = scanProject(rootDir, { extensions: parser.fileExtensions });
+  const parsedFiles = files.map((relativePath) =>
+    parser.parseFile(relativePath, fs.readFileSync(path.join(rootDir, relativePath), "utf8")),
+  );
+  const graph = buildGraph(parsedFiles);
+
+  const pfDir = path.join(rootDir, ".pf");
+  fs.mkdirSync(pfDir, { recursive: true });
+  fs.writeFileSync(path.join(pfDir, "graph.json"), `${JSON.stringify(graph, null, 2)}\n`);
+
+  console.error(
+    `pathfinder scan: wrote .pf/graph.json (${graph.nodes.length} nodes, ${graph.edges.length} edges) from ${files.length} files.`,
+  );
+}
 
 function main(): void {
   if (!subcommand || !subcommands.has(subcommand)) {
@@ -16,6 +39,11 @@ function main(): void {
         "Not implemented yet — pipeline stages land in later milestones (SPEC.md §6).",
     );
     process.exitCode = 1;
+    return;
+  }
+
+  if (subcommand === "scan") {
+    runScan(args[0]);
     return;
   }
 

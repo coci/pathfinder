@@ -56,11 +56,72 @@ updating this file first.
   fail before any real tests exist. Remove this flag from a package once it has real
   tests, so an accidentally-empty test suite starts failing loudly again.
 
-## Milestone 2 — Deterministic core ⬜ Not started
+## Milestone 2 — Deterministic core ✅ Done
 
-Tree-sitter parsing for TypeScript/JavaScript (confirmed as the first language target)
-→ raw `graph.json` with nodes/edges, no descriptions, no flows yet. Validate standalone
-via a test script before touching any agent/LLM code.
+Tree-sitter parsing for TypeScript/JavaScript → raw `graph.json` with nodes/edges, no
+descriptions, no flows yet. No LLM calls anywhere in this milestone (`SPEC.md` §4.2).
+
+- [x] `packages/core/src/languages/typescript.ts` — `LanguageParser` implementation
+      using `tree-sitter` + `tree-sitter-typescript` + `tree-sitter-javascript`.
+      Extracts top-level `function` declarations, `class` declarations (with their
+      `method`s, disambiguated as `<file>#ClassName.methodName`), and `const`/`let`
+      bindings whose initializer is an arrow/function expression (`kind: "function"`).
+      Computes `sourceHash` as a truncated sha256 of each node's own source text
+      (`node:crypto`, no new dependency). Also extracts raw (unresolved) call names
+      per node and raw import bindings per file — both consumed only by the graph
+      builder, not part of the public `GraphNode` shape.
+- [x] `packages/core/src/graph-builder.ts` — deterministic second pass: resolves
+      same-file calls directly and cross-file calls via each file's import bindings
+      (named, default, and namespace-aware — bare/external package specifiers and
+      dynamic calls are silently dropped, not every call site becomes an edge).
+      Backfills `GraphNode.calls`/`calledBy` and assembles the final `Graph` object
+      per `SPEC.md` §4.4. `layer`/`summary` are left unset (milestone 3/5 concerns).
+- [x] `packages/core/src/scan.ts` — recursive file discovery (`scanProject`), skips
+      `node_modules`/`dist`/`.git`/`.pf`/etc. and dotfiles, returns POSIX-relative
+      paths regardless of host OS.
+- [x] `packages/core/src/parser.ts` — `getParser("typescript")` now returns the real
+      parser instead of throwing; `ParsedFile` extended with `filePath`, `rawCalls`,
+      `imports`, `defaultExportId` (all consumed by the graph builder).
+- [x] `packages/cli/src/index.ts` — `scan` subcommand implemented: scans a target dir
+      (default cwd), parses every matched file, builds the graph, writes
+      `.pf/graph.json`. `diff`/`describe`/`export` remain stubs (out of scope).
+- [x] Unit tests (vitest, `packages/core`): 15 tests across
+      `languages/typescript.test.ts` (function/class/method/arrow-const extraction,
+      node ID scheme, raw call/import extraction, sourceHash stability),
+      `graph-builder.test.ts` (same-file resolution, cross-file named/default-import
+      resolution, external calls dropped, method names not resolved as bare
+      identifiers), and `scan.test.ts` (recursive discovery, skip-dirs). All passing.
+- [x] End-to-end smoke test (dogfooding, per `SPEC.md` §6 milestone 2 instruction):
+      ran `pathfinder scan` against `packages/core`'s own source (11 nodes, 7 edges
+      from 10 files) and hand-verified the resulting call graph was accurate.
+- [x] Determinism check: two independent scans of identical source produced
+      byte-identical `graph.json` output (excluding the `generatedAt` timestamp).
+
+### Notes / deviations from the original milestone-2 plan
+
+- Spiked `tree-sitter` + `tree-sitter-typescript` locally before committing to the
+  plan — installs via prebuilt native binaries on this machine (arm64 macOS, Node 25),
+  no compile step needed.
+- `pnpm-workspace.yaml`'s `allowBuilds` needed `tree-sitter`/`tree-sitter-javascript`/
+  `tree-sitter-typescript` set to `true` (the interactive `pnpm approve-builds` prompt
+  can't be driven non-interactively and defaulted everything to `false`); in practice
+  the prebuilt binaries load fine either way since the postinstall script is only a
+  from-source fallback, but leaving builds disallowed would be a foot-gun on a
+  machine without prebuilts available.
+- Discovered mid-implementation that default-export resolution needed an explicit
+  `defaultExportId` on `ParsedFile` (tree-sitter's `export_statement` node marks
+  `default` as an unnamed child, only visible via `.children`, not `.namedChildren`)
+  — not anticipated in the original design section, added once the cross-file
+  default-import test caught it.
+- Method calls are intentionally *not* resolvable as bare identifiers (calling
+  `render()` unqualified inside another top-level function will never resolve to
+  `Widget.render` — only `obj.render()` member-call syntax resolves, and only via
+  same-file/import name matching, not real type-aware call resolution). This is a
+  known limitation of the identifier-name-matching approach and is fine for
+  milestone 2's scope; a smarter resolver is not planned unless flow quality in
+  later milestones demands it.
+- `packages/core`'s scratch `.pf/graph.json` from the smoke test was deleted after
+  verification — it's dogfooding output, not meant to be committed for this repo.
 
 ## Milestone 3 — Entry-point detection ⬜ Not started
 
