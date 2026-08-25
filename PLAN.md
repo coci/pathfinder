@@ -410,9 +410,59 @@ Source hashing, diffing, skip-unchanged logic.
   reference `.pf/intermediate/candidate-flows.json` or the old `flows.json` to reconstruct
   what changed — everything needed to act is already inline in the overlay.
 
-## Milestone 7 — Dashboard MVP ⬜ Not started
+## Milestone 7 — Dashboard MVP ✅ Done
 
 Flow list + step view reading a static fixture (before wiring to the real pipeline).
+
+- [x] `packages/dashboard/package.json` — added `@pathfinder/core` as a workspace
+      dependency so the UI reuses `Flow`/`GraphNode`/`Graph`/`Flows` types rather than
+      redefining them; confirmed at build time this pulls in no bundling cost beyond the
+      types themselves (Vite/esbuild elides type-only imports).
+- [x] `packages/dashboard/src/fixtures/sample-data.ts` (new) — static fixture
+      (`sampleGraph`/`sampleFlows`) matching SPEC.md §4.4's own login-flow example, plus
+      a second "Checkout" flow and a lone `cli-main` entry point with no flow, so the
+      list/detail/panel views have enough variety to actually exercise (multiple flows,
+      multi-hop steps, layers, an entry point that isn't part of any kept flow).
+- [x] `packages/dashboard/src/components/FlowList.tsx` (new) — primary-view sidebar,
+      lists flows by name, click to select.
+- [x] `packages/dashboard/src/components/FlowSteps.tsx` (new) — horizontal step-by-step
+      diagram for the selected flow (step 1 → step 2 → ... → step N), each card showing
+      function/class name + file path, click to open the side panel.
+- [x] `packages/dashboard/src/components/StepPanel.tsx` (new) — side panel opened by a
+      step click: plain-English summary, file location, layer, and calls/called-by
+      lists. SPEC.md §4.7 describes calls/called-by as "quick links... in the structural
+      graph" — rendered as plain labels for now since that graph view doesn't exist
+      until milestone 8; wiring them into real navigable links is that milestone's job,
+      not this one's.
+- [x] `packages/dashboard/src/App.tsx` — rewritten from the milestone-1 stub into real
+      layout: header, `FlowList` sidebar, main area (flow name + description + steps),
+      conditional `StepPanel`. Local `useState` for selected flow/step; switching flows
+      resets the selected step so the panel doesn't show a step from the previous flow.
+- [x] `packages/dashboard/src/app.css` (new) + import in `main.tsx` — basic responsive
+      three-column layout with light/dark support via `prefers-color-scheme` (no design
+      system existed yet to reuse; kept deliberately plain/utilitarian since visual
+      polish isn't this milestone's goal).
+- [x] Verified in a real browser (not just `vite build`), per this repo's CLAUDE.md
+      instruction to test UI changes visually: ran `vite dev`, navigated via
+      claude-in-chrome, confirmed the User Login flow renders with correct step
+      cards/arrows, clicking a step opens the panel with correct summary/layer/calls/
+      called-by, clicking "Checkout" in the sidebar switches flows and correctly clears
+      the previously-selected step, and the console shows no errors on load.
+- [x] `pnpm -r build` and `pnpm -r test` both pass across all 5 packages (61 core tests
+      unaffected; dashboard has no unit tests yet — `--passWithNoTests`, consistent with
+      every other package before it has real test coverage).
+
+### Notes / deviations from the original milestone-7 plan
+
+- No React Flow/Cytoscape dependency added yet — SPEC.md §4.7 suggests it for the
+  *structural graph* secondary view specifically (milestone 8), and the flow step
+  diagram here is a simple horizontal flex layout, not a pannable/zoomable graph, so
+  pulling in a graph-rendering library now would be unused weight until milestone 8
+  actually needs it.
+- Callers/callees in the step panel are static text, not links, since there's nowhere
+  for them to navigate to yet (no structural graph view, no per-node deep-link route) —
+  explicitly called out as milestone 8 scope in a code comment rather than left
+  unexplained.
 
 ## Milestone 8 — Wire dashboard to real pipeline output ⬜ Not started
 

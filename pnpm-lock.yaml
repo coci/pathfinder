@@ -55,6 +55,9 @@ importers:
 
   packages/dashboard:
     dependencies:
+      '@pathfinder/core':
+        specifier: workspace:*
+        version: link:../core
       react:
         specifier: ^18.3.0
         version: 18.3.1

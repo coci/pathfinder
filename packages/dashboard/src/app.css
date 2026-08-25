@@ -1,0 +1,229 @@
+:root {
+  color-scheme: light dark;
+  --border: #d8dbe0;
+  --bg-panel: #f7f8fa;
+  --text-muted: #667085;
+  --accent: #2563eb;
+  --accent-bg: #eaf1ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  color: #1a1c1e;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.app__header {
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.app__header h1 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.app__body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 220px 1fr 320px;
+  min-height: 0;
+}
+
+/* FlowList */
+.flow-list {
+  border-right: 1px solid var(--border);
+  padding: 1rem 0.5rem;
+  overflow-y: auto;
+  background: var(--bg-panel);
+}
+
+.flow-list__heading {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin: 0 0.5rem 0.5rem;
+}
+
+.flow-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flow-list__item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.flow-list__item:hover {
+  background: #ececef;
+}
+
+.flow-list__item--selected {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.flow-list__empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  padding: 0 0.5rem;
+}
+
+/* Main / flow detail */
+.app__main {
+  padding: 1.5rem 2rem;
+  overflow-y: auto;
+}
+
+.flow-detail__name {
+  margin: 0 0 0.25rem;
+}
+
+.flow-detail__description {
+  color: var(--text-muted);
+  margin: 0 0 1.5rem;
+  max-width: 60ch;
+}
+
+.flow-steps {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 0.25rem;
+}
+
+.flow-steps__item {
+  display: flex;
+  align-items: center;
+}
+
+.flow-steps__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 150px;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.flow-steps__card:hover {
+  border-color: var(--accent);
+}
+
+.flow-steps__card--selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.flow-steps__order {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.flow-steps__name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.flow-steps__file {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.flow-steps__arrow {
+  padding: 0 0.4rem;
+  color: var(--text-muted);
+}
+
+/* StepPanel */
+.step-panel {
+  border-left: 1px solid var(--border);
+  padding: 1.25rem;
+  overflow-y: auto;
+  background: var(--bg-panel);
+}
+
+.step-panel__name {
+  margin: 0 0 0.15rem;
+}
+
+.step-panel__file,
+.step-panel__layer {
+  margin: 0 0 0.15rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.step-panel__summary {
+  margin: 1rem 0;
+}
+
+.step-panel__section h4 {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.step-panel__section ul {
+  margin: 0 0 1rem;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+
+.step-panel__empty {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 0 0 1rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --border: #33363b;
+    --bg-panel: #1c1d1f;
+    --accent-bg: #16233d;
+  }
+
+  body {
+    background: #101112;
+    color: #e6e6e6;
+  }
+
+  .flow-steps__card {
+    background: #17181a;
+  }
+
+  .flow-list__item:hover {
+    background: #26282b;
+  }
+}
