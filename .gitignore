@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# Pathfinder local scratch (not committed)
+.pf/intermediate/
+.pf/diff-overlay.json
