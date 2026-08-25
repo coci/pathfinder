@@ -1,0 +1,9 @@
+{
+  "name": "pathfinder",
+  "version": "0.1.0",
+  "description": "Analyzes a codebase and produces an interactive, flow-first documentation dashboard: named, ordered sequences of steps showing how business logic actually executes, kept live via a git hook.",
+  "author": {
+    "name": "soroush",
+    "email": "soroush.safari1992@gmail.com"
+  }
+}

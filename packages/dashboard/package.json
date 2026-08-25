@@ -1,0 +1,22 @@
+{
+  "name": "@pathfinder/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive local dashboard: flow list (primary view) and structural graph (secondary view). Reads .pf/*.json only, no LLM calls at view time.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.0",
+    "typescript": "^5.7.0",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0"
+  }
+}

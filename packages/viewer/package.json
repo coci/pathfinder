@@ -1,0 +1,20 @@
+{
+  "name": "pathfinder-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone static viewer for Pathfinder's .pf/ output. No LLM/API key needed, fully local and read-only (mirrors understand-anything-viewer). Run via `npx pathfinder-viewer /path/to/project`.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "pathfinder-viewer": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}

@@ -2,6 +2,11 @@ node_modules/
 dist/
 *.log
 .DS_Store
+*.tsbuildinfo
+
+# Editor/IDE config
+.idea/
+.vscode/
 
 # Pathfinder local scratch (not committed)
 .pf/intermediate/
