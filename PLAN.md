@@ -238,9 +238,87 @@ Graph walk from entry points → candidate step sequences, no LLM involved yet.
   doesn't ask for path-merging and milestone 5's LLM filtering is the intended place to
   collapse or discard uninteresting candidates.
 
-## Milestone 5 — LLM integration ⬜ Not started
+## Milestone 5 — LLM integration ✅ Done
 
 Wire up `flow-tracer` and `step-describer` as real Claude Code agents.
+
+- [x] Resolved an open design question before implementing: `agents/*.md` subagents run
+      inside an interactive Claude Code session (via the Task tool), not headlessly from
+      the `pathfinder` Node CLI — there's no agent runtime/API key in that process. User
+      chose "slash command drives agents": `/pathfinder`'s command markdown orchestrates
+      `pathfinder scan` (deterministic CLI) → dispatches `step-describer`/`flow-tracer`
+      as real Task-tool subagent calls from within the command's own conversation →
+      merges their JSON output back via a new deterministic `pathfinder describe` CLI
+      subcommand. A raw-Anthropic-API-key headless mode was explicitly rejected as
+      out of scope for this milestone (that's closer to §4.6's `auto` mode, milestone 10).
+- [x] `packages/core/src/flows.ts` (new) — the deterministic merge/write half (SPEC.md
+      §4.2): `applyNodeSummaries(graph, NodeSummary[])` sets `GraphNode.summary` per id
+      (unknown ids silently ignored — referential-integrity enforcement is
+      graph-reviewer's job, milestone 6, not this merge step's); `buildFlows(FlowJudgment[])`
+      assembles the final `Flows` object from flow-tracer's per-candidate keep/name/description
+      verdicts, discarding `keep: false` candidates, slugifying kept names into `flow-<slug>`
+      ids with numeric-suffix dedup on collision, and converting each candidate's fixed
+      `steps: string[]` into `FlowStep[]` (`{ nodeId, order }`, 1-indexed).
+- [x] `packages/core/src/index.ts` — exports `flows.js`.
+- [x] `packages/cli/src/index.ts` — new `describe` subcommand (already in SPEC.md §3's
+      fixed `scan|diff|describe|export` subcommand list): `pathfinder describe [path]
+      <input.json>` reads `.pf/graph.json` + an input file shaped
+      `{ nodeSummaries: NodeSummary[], flowJudgments: FlowJudgment[] }` (produced by the
+      orchestrating command conversation, not this CLI), merges via
+      `applyNodeSummaries`/`buildFlows`, and writes the updated `.pf/graph.json` plus a
+      new `.pf/flows.json`. Errors cleanly (exit 1, no stack trace) on a missing input-path
+      arg or a missing `.pf/graph.json` (tells the user to run `scan` first).
+- [x] `agents/step-describer.md` — real prompt (was a stub): given a batch of
+      id/kind/name/filePath (no source text — reads it itself via `Read`/`Grep`), writes
+      one plain-English sentence per node, outputs a JSON array
+      `[{ nodeId, summary }]`. Every run currently describes every node (no
+      sourceHash-diffing skip logic yet — that's milestone 6, called out explicitly in
+      the prompt so a future skip-unchanged pass has an obvious place to plug in).
+- [x] `agents/flow-tracer.md` — real prompt (was a stub): given the full node list plus
+      milestone 4's candidate flows, judges keep/discard per candidate (discard trivial/
+      pass-through/duplicate-subset chains), names kept candidates in Title Case, writes
+      a 1–2 sentence flow-level description, outputs a JSON array of
+      `{ candidate, keep, name?, description? }` echoing each input candidate back
+      unchanged (the agent never edits the deterministic step sequence, only judges it).
+- [x] `commands/pathfinder.md` — rewritten from the milestone-1 stub into real
+      orchestration instructions: run `scan`, batch nodes/candidates to
+      `step-describer`/`flow-tracer` via Task (mirroring file-analyzer's ~20–30-per-batch,
+      up to ~5-concurrent convention from SPEC.md §4.3), merge results into a temp JSON
+      file, run `describe`, report counts, delete the temp file. Explicitly documents what's
+      still NOT implemented (`graph-reviewer` validation, `--auto-update` hook install,
+      incremental skip-unchanged) so the command doesn't silently pretend those work.
+- [x] Tests: 6 new cases in `flows.test.ts` (summary application incl. unknown-id
+      no-op, kept-candidate Flow assembly with correct step ordering, discarded
+      candidates dropped, slug collision dedup, throws on a kept-but-incomplete
+      judgment). 46/46 tests passing across `packages/core`.
+- [x] End-to-end smoke test: hand-written 4-file Express fixture (same shape as
+      milestone 4's) — ran real `pathfinder scan`, hand-authored a `describe-input.json`
+      in the exact shape the agent prompts specify (one flow kept, one discarded, all 4
+      nodes summarized), ran real `pathfinder describe`, and verified `.pf/graph.json`
+      got correct per-node summaries and `.pf/flows.json` got exactly one flow
+      (`flow-user-login`) with properly ordered steps and the discarded candidate absent
+      — proving the CLI merge half of the pipeline is correct independent of actually
+      invoking the agents (which requires a live interactive session this milestone's
+      implementation pass doesn't have).
+- [x] Verified `describe`'s error paths: missing `<input.json>` arg and missing
+      `.pf/graph.json` (no prior `scan`) both exit 1 with a clear message, no stack trace.
+
+### Notes / deviations from the original milestone-5 plan
+
+- The agent prompts (`flow-tracer.md`, `step-describer.md`) and the orchestrating
+  `commands/pathfinder.md` could not be exercised as real Task-tool subagent invocations
+  during this implementation pass — that only happens inside a live `/pathfinder`
+  session. The smoke test instead hand-authored the exact JSON shape the prompts
+  instruct the agents to produce and fed it through the real (deterministic, testable)
+  `describe` CLI merge step. Actually running `/pathfinder` against a real project is
+  worth doing as a follow-up sanity check before trusting the prompts' output quality.
+- `describe` takes its merge input from a file path rather than stdin — chosen so the
+  orchestrating command can write one temp file after collecting all agent batches
+  rather than needing to stream/concatenate stdin across multiple Task calls.
+- `graph-reviewer` (referential-integrity validation) was deliberately left as a stub —
+  its own SPEC.md §6 milestone number is 6, and `describe` writes directly without it,
+  matching the stub file's own milestone-6 annotation rather than pulling that work
+  forward.
 
 ## Milestone 6 — Incremental updates ⬜ Not started
 

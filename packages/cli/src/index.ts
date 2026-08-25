@@ -8,12 +8,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  applyNodeSummaries,
+  buildFlows,
   buildGraph,
   DEFAULT_CONFIG,
   getParser,
   resolveEntryPoints,
   scanProject,
   traceFlows,
+  type FlowJudgment,
+  type NodeSummary,
   type PathfinderConfig,
 } from "@pathfinder/core";
 
@@ -63,6 +67,48 @@ function runScan(targetArg: string | undefined): void {
   );
 }
 
+interface DescribeInput {
+  nodeSummaries: NodeSummary[];
+  flowJudgments: FlowJudgment[];
+}
+
+// SPEC.md §6 milestone 5: the deterministic merge/write half of LLM integration. The
+// step-describer/flow-tracer agents (invoked by /pathfinder's command conversation, not
+// this CLI — see agents/step-describer.md and agents/flow-tracer.md) do the judgment
+// work and write their verdicts to a JSON file; this subcommand only merges those
+// verdicts into graph.json and writes flows.json (SPEC.md §4.2: "merge/write final
+// JSON" is deterministic, the judgment content is not).
+function runDescribe(targetArg: string | undefined, inputPathArg: string | undefined): void {
+  const rootDir = path.resolve(targetArg ?? ".");
+  if (!inputPathArg) {
+    console.error("pathfinder describe: missing required <input.json> argument.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const pfDir = path.join(rootDir, ".pf");
+  const graphPath = path.join(pfDir, "graph.json");
+  if (!fs.existsSync(graphPath)) {
+    console.error("pathfinder describe: .pf/graph.json not found — run `pathfinder scan` first.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const graph = JSON.parse(fs.readFileSync(graphPath, "utf8"));
+  const input: DescribeInput = JSON.parse(fs.readFileSync(path.resolve(inputPathArg), "utf8"));
+
+  const describedGraph = applyNodeSummaries(graph, input.nodeSummaries ?? []);
+  const flows = buildFlows(input.flowJudgments ?? []);
+
+  fs.writeFileSync(graphPath, `${JSON.stringify(describedGraph, null, 2)}\n`);
+  fs.writeFileSync(path.join(pfDir, "flows.json"), `${JSON.stringify(flows, null, 2)}\n`);
+
+  console.error(
+    `pathfinder describe: updated .pf/graph.json (${input.nodeSummaries?.length ?? 0} node summaries) ` +
+      `and wrote .pf/flows.json (${flows.flows.length} flows).`,
+  );
+}
+
 function main(): void {
   if (!subcommand || !subcommands.has(subcommand)) {
     console.error(
@@ -75,6 +121,11 @@ function main(): void {
 
   if (subcommand === "scan") {
     runScan(args[0]);
+    return;
+  }
+
+  if (subcommand === "describe") {
+    runDescribe(args[0], args[1]);
     return;
   }
 
