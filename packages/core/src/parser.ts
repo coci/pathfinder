@@ -1,4 +1,5 @@
 import type { EntryPointKind, GraphEdge, GraphNode } from "./types.js";
+import type { RawOrmCall } from "./orm-classifier.js";
 import { createTypeScriptParser } from "./languages/typescript.js";
 
 // Language-pluggable parsing interface (SPEC.md §6 milestone 2, §7).
@@ -45,6 +46,13 @@ export interface ParsedFile {
   // `import Foo from "./foo"` bindings across files.
   defaultExportId?: string;
   rawEntryPointHints: RawEntryPointHint[];
+  // Member-chain call sites (SPEC.md §6 milestone 9), e.g. `prisma.user.create(...)`,
+  // consumed only by orm-classifier.ts to detect reads/writes/deletes against model
+  // nodes. A strict superset of what rawCalls captures for the same call sites (which
+  // only records the final property name) — kept separate rather than folded into
+  // rawCalls since graph-builder.ts's `calls` edge resolution has no use for the full
+  // receiver chain.
+  rawOrmCalls: RawOrmCall[];
 }
 
 const parsers: Record<string, () => LanguageParser> = {

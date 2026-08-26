@@ -136,4 +136,61 @@ describe("createTypeScriptParser", () => {
       expect(rawEntryPointHints).toHaveLength(0);
     });
   });
+
+  describe("rawOrmCalls", () => {
+    it("records a 3+ segment member-chain call as a receiver chain + method", () => {
+      const { nodes, rawOrmCalls } = parser.parseFile(
+        "src/db/users.ts",
+        "function findUserByEmail(email) { return prisma.user.findUnique({ where: { email } }); }",
+      );
+      expect(rawOrmCalls).toEqual([
+        { fromId: nodes[0].id, receiverChain: ["prisma", "user"], method: "findUnique" },
+      ]);
+    });
+
+    it("does not record a plain 2-segment member call (obj.method())", () => {
+      const { rawOrmCalls } = parser.parseFile("src/util.ts", "function f(arr) { return arr.map(x => x); }");
+      expect(rawOrmCalls).toEqual([]);
+    });
+
+    it("does not record a bare identifier call", () => {
+      const { rawOrmCalls } = parser.parseFile("src/util.ts", "function f() { return helper(); }");
+      expect(rawOrmCalls).toEqual([]);
+    });
+
+    it("records calls found inside class methods, scoped to that method's node id", () => {
+      // Matches collectCallNames' existing behavior for the same call sites: the
+      // class's own Extracted.body is the whole class body (its methods are
+      // descendants), so the class node also reports its methods' call sites — not
+      // specific to ORM-call extraction.
+      const source = `
+        class UserRepo {
+          get(id) { return prisma.user.findUnique({ where: { id } }); }
+        }
+      `;
+      const { nodes, rawOrmCalls } = parser.parseFile("src/db/user-repo.ts", source);
+      const methodNode = nodes.find((n) => n.id.endsWith(".get"))!;
+      expect(rawOrmCalls).toContainEqual({
+        fromId: methodNode.id,
+        receiverChain: ["prisma", "user"],
+        method: "findUnique",
+      });
+    });
+
+    it("records calls found inside an inline Express route handler", () => {
+      const source = `app.post("/users", (req, res) => { prisma.user.create({ data: req.body }); });`;
+      const { rawOrmCalls } = parser.parseFile("src/routes/users.ts", source);
+      expect(rawOrmCalls).toEqual([{ fromId: "src/routes/users.ts#post:/users", receiverChain: ["prisma", "user"], method: "create" }]);
+    });
+
+    it("flattens a longer chain, dropping only the trailing method as the ORM method", () => {
+      const { rawOrmCalls } = parser.parseFile(
+        "src/db/orders.ts",
+        "function f() { return db.models.order.findMany(); }",
+      );
+      expect(rawOrmCalls).toEqual([
+        { fromId: "src/db/orders.ts#f", receiverChain: ["db", "models", "order"], method: "findMany" },
+      ]);
+    });
+  });
 });

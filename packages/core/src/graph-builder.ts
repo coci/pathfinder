@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { ParsedFile } from "./parser.js";
+import { classifyOrmCalls } from "./orm-classifier.js";
 import type { Graph, GraphEdge, GraphNode } from "./types.js";
 
 // Resolves a relative import specifier (e.g. "./db", "../auth/tokens") against the
@@ -25,11 +26,15 @@ function resolveModulePath(fromFile: string, specifier: string, knownFiles: Set<
 
 // Deterministic second pass (SPEC.md §4.2): resolves each file's raw callee names
 // into real GraphEdges using same-file declarations and cross-file import bindings.
-// No re-parsing, no LLM calls.
-export function buildGraph(parsedFiles: ParsedFile[]): Graph {
+// No re-parsing, no LLM calls. `modelNodes` (SPEC.md §6 milestone 9) are schema-parsed
+// `kind: "model"` nodes (e.g. from parsePrismaSchema) merged in alongside the
+// function/class/method nodes tree-sitter extracted, so ORM query calls can be
+// classified as reads/writes/deletes edges against them in the same pass.
+export function buildGraph(parsedFiles: ParsedFile[], modelNodes: GraphNode[] = []): Graph {
   const knownFiles = new Set(parsedFiles.map((f) => f.filePath));
 
   const nodesById = new Map<string, GraphNode>();
+  for (const model of modelNodes) nodesById.set(model.id, model);
   // filePath -> (declared name -> nodeId), used both for same-file resolution and
   // as the "exports" lookup cross-file imports resolve against.
   const declarationsByFile = new Map<string, Map<string, string>>();
@@ -89,6 +94,21 @@ export function buildGraph(parsedFiles: ParsedFile[]): Graph {
     const toNode = nodesById.get(edge.to);
     if (fromNode && !fromNode.calls.includes(edge.to)) fromNode.calls.push(edge.to);
     if (toNode && !toNode.calledBy.includes(edge.from)) toNode.calledBy.push(edge.from);
+  }
+
+  // SPEC.md §4.4: reads/writes/deletes edges against model nodes. Deliberately not
+  // folded into GraphNode.calls/calledBy (which are `calls`-edge-only, per the type
+  // model) — a data-access edge is a different relationship, and the dashboard reads
+  // it back out via each step's `dataAccess`, not via `calls` traversal.
+  if (modelNodes.length > 0) {
+    const rawOrmCalls = parsedFiles.flatMap((f) => f.rawOrmCalls);
+    for (const ormEdge of classifyOrmCalls(rawOrmCalls, modelNodes)) {
+      if (!nodesById.has(ormEdge.from)) continue;
+      const key = `${ormEdge.from}->${ormEdge.to}:${ormEdge.type}`;
+      if (edgeKeys.has(key)) continue;
+      edgeKeys.add(key);
+      edges.push(ormEdge);
+    }
   }
 
   return {

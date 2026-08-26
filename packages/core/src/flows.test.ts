@@ -126,4 +126,62 @@ describe("buildFlows", () => {
     const flows = buildFlows([{ candidate, keep: false }], [previous]);
     expect(flows.flows).toEqual([]);
   });
+
+  describe("dataAccess", () => {
+    it("inlines a step's outgoing reads/writes/deletes edges when a graph is passed", () => {
+      const g: Graph = {
+        version: "1.0",
+        generatedAt: "2026-08-25T00:00:00Z",
+        nodes: [],
+        edges: [
+          { from: "b", to: "prisma/schema.prisma#User", type: "reads" },
+          { from: "a", to: "b", type: "calls" },
+        ],
+      };
+      const flows = buildFlows(
+        [{ candidate, keep: true, name: "User Login", description: "Handles login." }],
+        [],
+        g,
+      );
+      const step = flows.flows[0].steps.find((s) => s.nodeId === "b")!;
+      expect(step.dataAccess).toEqual([{ modelId: "prisma/schema.prisma#User", operation: "reads" }]);
+    });
+
+    it("leaves dataAccess unset for a step with no reads/writes/deletes edges", () => {
+      const g: Graph = { version: "1.0", generatedAt: "2026-08-25T00:00:00Z", nodes: [], edges: [] };
+      const flows = buildFlows(
+        [{ candidate, keep: true, name: "User Login", description: "Handles login." }],
+        [],
+        g,
+      );
+      expect(flows.flows[0].steps.every((s) => s.dataAccess === undefined)).toBe(true);
+    });
+
+    it("leaves dataAccess unset entirely when no graph is passed", () => {
+      const flows = buildFlows([{ candidate, keep: true, name: "User Login", description: "Handles login." }]);
+      expect(flows.flows[0].steps.every((s) => s.dataAccess === undefined)).toBe(true);
+    });
+
+    it("includes multiple edges (a node that both reads and writes the same model)", () => {
+      const g: Graph = {
+        version: "1.0",
+        generatedAt: "2026-08-25T00:00:00Z",
+        nodes: [],
+        edges: [
+          { from: "b", to: "prisma/schema.prisma#User", type: "reads" },
+          { from: "b", to: "prisma/schema.prisma#User", type: "writes" },
+        ],
+      };
+      const flows = buildFlows(
+        [{ candidate, keep: true, name: "User Login", description: "Handles login." }],
+        [],
+        g,
+      );
+      const step = flows.flows[0].steps.find((s) => s.nodeId === "b")!;
+      expect(step.dataAccess).toEqual([
+        { modelId: "prisma/schema.prisma#User", operation: "reads" },
+        { modelId: "prisma/schema.prisma#User", operation: "writes" },
+      ]);
+    });
+  });
 });

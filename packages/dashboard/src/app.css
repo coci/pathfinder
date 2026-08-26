@@ -251,6 +251,41 @@ body {
   margin: 0 0 1rem;
 }
 
+.step-panel__section--data-access ul {
+  padding-left: 0;
+  list-style: none;
+}
+
+.step-panel__data-access {
+  display: block;
+  margin-bottom: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border-left: 3px solid var(--text-muted);
+  background: var(--accent-bg);
+}
+
+.step-panel__data-access--reads {
+  border-left-color: #2563eb;
+}
+
+.step-panel__data-access--writes {
+  border-left-color: #16a34a;
+}
+
+.step-panel__data-access--deletes {
+  border-left-color: #dc2626;
+}
+
+.step-panel__data-access-op {
+  font-weight: 600;
+}
+
+.step-panel__data-access-fields {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
 /* StructuralGraph */
 .structural-graph {
   display: flex;
@@ -298,6 +333,12 @@ body {
   height: 10px;
   border-radius: 50%;
   display: inline-block;
+}
+
+.structural-graph__swatch--model {
+  border-radius: 2px;
+  border: 2px dashed var(--text-muted);
+  background: transparent;
 }
 
 .structural-graph__canvas {

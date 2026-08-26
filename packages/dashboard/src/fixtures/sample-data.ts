@@ -113,6 +113,38 @@ export const sampleGraph: Graph = {
       isEntryPoint: true,
       entryPointKind: "cli-main",
     },
+    {
+      id: "prisma/schema.prisma#User",
+      kind: "model",
+      name: "User",
+      filePath: "prisma/schema.prisma",
+      layer: "Data",
+      tableName: "users",
+      fields: [
+        { name: "id", type: "String" },
+        { name: "email", type: "String" },
+        { name: "passwordHash", type: "String" },
+      ],
+      calls: [],
+      calledBy: [],
+      sourceHash: "1a1a1a",
+    },
+    {
+      id: "prisma/schema.prisma#Order",
+      kind: "model",
+      name: "Order",
+      filePath: "prisma/schema.prisma",
+      layer: "Data",
+      tableName: "orders",
+      fields: [
+        { name: "id", type: "String" },
+        { name: "userId", type: "String" },
+        { name: "total", type: "Int" },
+      ],
+      calls: [],
+      calledBy: [],
+      sourceHash: "1b1b1b",
+    },
   ],
   edges: [
     { from: "src/routes/auth.ts#postLogin", to: "src/auth/login.ts#loginUser", type: "calls" },
@@ -121,6 +153,8 @@ export const sampleGraph: Graph = {
     { from: "src/routes/checkout.ts#postCheckout", to: "src/checkout/order.ts#createOrder", type: "calls" },
     { from: "src/checkout/order.ts#createOrder", to: "src/payments/charge.ts#chargeCard", type: "calls" },
     { from: "src/checkout/order.ts#createOrder", to: "src/db/orders.ts#saveOrder", type: "calls" },
+    { from: "src/db/users.ts#findUserByEmail", to: "prisma/schema.prisma#User", type: "reads" },
+    { from: "src/db/orders.ts#saveOrder", to: "prisma/schema.prisma#Order", type: "writes" },
   ],
 };
 
@@ -135,7 +169,11 @@ export const sampleFlows: Flows = {
       steps: [
         { nodeId: "src/routes/auth.ts#postLogin", order: 1 },
         { nodeId: "src/auth/login.ts#loginUser", order: 2 },
-        { nodeId: "src/db/users.ts#findUserByEmail", order: 3 },
+        {
+          nodeId: "src/db/users.ts#findUserByEmail",
+          order: 3,
+          dataAccess: [{ modelId: "prisma/schema.prisma#User", operation: "reads" }],
+        },
         { nodeId: "src/auth/tokens.ts#issueToken", order: 4 },
       ],
     },
@@ -148,7 +186,11 @@ export const sampleFlows: Flows = {
         { nodeId: "src/routes/checkout.ts#postCheckout", order: 1 },
         { nodeId: "src/checkout/order.ts#createOrder", order: 2 },
         { nodeId: "src/payments/charge.ts#chargeCard", order: 3 },
-        { nodeId: "src/db/orders.ts#saveOrder", order: 4 },
+        {
+          nodeId: "src/db/orders.ts#saveOrder",
+          order: 4,
+          dataAccess: [{ modelId: "prisma/schema.prisma#Order", operation: "writes" }],
+        },
       ],
     },
   ],

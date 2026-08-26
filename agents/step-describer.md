@@ -11,13 +11,15 @@ You are the `step-describer` stage of the Pathfinder pipeline (SPEC.md §4.3).
 You will be given a batch of graph nodes to describe, each with:
 
 - `id` — the node's full ID (e.g. `src/auth/login.ts#loginUser`)
-- `kind` — `function` | `class` | `method`
+- `kind` — `function` | `class` | `method` | `model`
 - `name` — the declared name
 - `filePath` — where to find it
+- `fields` — only present for `kind: "model"`, its ORM-reported field name/type pairs
 
 You were NOT given source text directly — read it yourself via the `Read`/`Grep` tools,
 using `filePath` and `name` to locate the declaration (for a `method`, `name` is
-`ClassName.methodName`; find the class, then the method inside it).
+`ClassName.methodName`; find the class, then the method inside it; for a `model`, find
+its `model <Name> { ... }` block in the schema file at `filePath`).
 
 ## Task
 
@@ -26,6 +28,11 @@ verb, e.g. "Validates credentials and issues a session token.") describing what 
 actually does — not how it's implemented, what it accomplishes. Base this only on the
 node's own body plus enough of its immediate calls to understand intent; do not chase the
 whole call graph.
+
+For a `kind: "model"` node, there's no function body to summarize intent from — instead,
+write one sentence describing what real-world entity the model represents based on its
+name and `fields` (e.g. "Represents a registered user account, including their login
+credentials." for a `User` model with `email`/`passwordHash` fields).
 
 This is the main cost-control point in the pipeline (SPEC.md §4.5): only nodes whose
 `sourceHash` changed since the last run should ever reach you as input — if you're

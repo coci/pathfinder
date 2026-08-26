@@ -22,6 +22,7 @@ export function App() {
 
   const selectedFlow = flows.find((flow) => flow.id === selectedFlowId) ?? flows[0];
   const selectedStepNode = selectedStepNodeId ? nodesById.get(selectedStepNodeId) : undefined;
+  const selectedStep = selectedFlow?.steps.find((s) => s.nodeId === selectedStepNodeId);
 
   const selectFlow = (flowId: string) => {
     setSelectedFlowId(flowId);
@@ -76,7 +77,9 @@ export function App() {
             )}
           </main>
 
-          {selectedStepNode && <StepPanel node={selectedStepNode} nodesById={nodesById} />}
+          {selectedStepNode && (
+            <StepPanel node={selectedStepNode} nodesById={nodesById} dataAccess={selectedStep?.dataAccess} />
+          )}
         </div>
       ) : (
         <div className="app__body app__body--graph">

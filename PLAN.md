@@ -549,15 +549,110 @@ Plus the structural graph secondary view.
   once `@types/react`/`tsc --noEmit` were actually wired in, reinforcing that the
   type-check gap fixed this milestone was worth fixing now rather than deferring.
 
-## Milestone 9 — Data model & state-mutation tracking ⬜ Not started
+## Milestone 9 — Data model & state-mutation tracking ✅ Done
 
 Parse ORM schema (Prisma file / decorator-based entity classes) into `kind: "model"`
 graph nodes; classify recognized ORM query calls as `reads`/`writes`/`deletes` edges
 against those models; surface each flow step's `dataAccess` in the dashboard's step side
-panel and give model nodes distinct treatment in the structural graph. Deliberately
-sequenced after the dashboard MVP (milestones 7–8) so there's a real UI to design the
-surfacing against. Design captured in `SPEC.md` §4.2, §4.4, §4.7, §6 (this milestone),
-§7 (open question on ORM coverage / raw-SQL parsing) — added 2026-08-25, no code yet.
+panel and give model nodes distinct treatment in the structural graph.
+
+- [x] `packages/core/src/types.ts` — `NodeKind` gains `"model"`; new `ModelField`
+      (`name`/`type`); `GraphNode` gains optional `fields`/`tableName` (model-only);
+      `EdgeType` extends to `"calls" | "reads" | "writes" | "deletes"`; new `DataAccess`
+      (`modelId`/`operation`); `FlowStep` gains optional `dataAccess`.
+- [x] `packages/core/src/schema/prisma.ts` (new) — hand-rolled `schema.prisma` parser
+      (not tree-sitter — it's a declarative DSL, per SPEC.md §4.4): `parsePrismaSchema()`
+      extracts `model <Name> { ... }` blocks into `kind: "model"` GraphNodes, reading
+      `@@map("table")` for `tableName` and each field line's leading `name Type` tokens
+      (relation/list/optional markers stripped) for `fields`. Establishes the "own
+      lightweight parser per schema format" pattern SPEC.md calls for.
+- [x] `packages/core/src/orm-classifier.ts` (new) — static per-ORM method-name lookup
+      tables (Prisma/TypeORM/Mongoose/Sequelize) classifying a method name as
+      `reads`/`writes`/`deletes`; `classifyOrmCalls()` matches a call's receiver chain's
+      last segment against known model names (case-insensitive) or `tableName`, e.g.
+      `prisma.user.create` → writes edge to the `User` model.
+- [x] `packages/core/src/languages/typescript.ts` — new `flattenMemberChain()` +
+      `collectOrmCalls()`: captures 3+ segment member-chain call sites
+      (`receiver.model.method(...)`) as `RawOrmCall { fromId, receiverChain, method }`,
+      threaded through `Extracted`/`extractFromDeclaration`/route-handler extraction into
+      `ParsedFile.rawOrmCalls`. A strict superset of what `collectCallNames` already
+      captured for the same call sites (bare method name only) — kept as a separate
+      field since ordinary `calls`-edge resolution has no use for the full chain.
+- [x] `packages/core/src/graph-builder.ts` — `buildGraph()` takes an optional
+      `modelNodes: GraphNode[]` param, merges them into the node map, and (when any are
+      passed) runs `classifyOrmCalls()` over every parsed file's `rawOrmCalls` to add
+      reads/writes/deletes edges. These edges are deliberately NOT folded into
+      `GraphNode.calls`/`calledBy` (a different relationship than a `calls` edge) — the
+      dashboard reads them back out via `dataAccess`, not `calls` traversal.
+- [x] `packages/core/src/flows.ts` — `buildFlows()` takes an optional third `graph`
+      param; when passed, each kept judgment's steps get `dataAccess` inlined from the
+      step node's outgoing non-`calls` edges (SPEC.md §4.4 — flow-specific enough to
+      duplicate off the graph rather than a second lookup). Left optional (not required)
+      so the existing test suite's graph-less calls keep working unchanged.
+- [x] `packages/cli/src/index.ts` — `scan` separately globs `.prisma` files (a second
+      `scanProject()` call with `.prisma` as the only extension, since the language
+      parser's own file-extension filter never matches them) and parses each into model
+      nodes via `parsePrismaSchema()`, passed into `buildGraph()`. `describe` now passes
+      the described graph into `buildFlows()` so `dataAccess` gets populated on write.
+- [x] `packages/dashboard/src/components/StepPanel.tsx` — new `dataAccess` prop; renders
+      a "Data touched" section (SPEC.md §4.7) above Calls/Called-by when present, one row
+      per reads/writes/deletes entry showing the model's name and field names, color-
+      coded by operation (blue/green/red).
+- [x] `packages/dashboard/src/App.tsx` — now looks up the selected step's full `FlowStep`
+      (not just its `nodeId`) so `dataAccess` can be threaded into `StepPanel`.
+- [x] `packages/dashboard/src/components/StructuralGraph.tsx` — `model` nodes get a
+      dashed border + diamond marker in their label instead of a layer color (still
+      colored by `layer`, typically "Data"); reads/writes/deletes edges get their own
+      colors (blue/green/red) and an inline label, distinct from plain gray `calls`
+      edges; legend gained a "Model" swatch.
+- [x] `packages/dashboard/src/fixtures/sample-data.ts` — added `User`/`Order` model nodes
+      (with `tableName`/`fields`) and reads/writes edges + matching step `dataAccess`
+      entries, so the fixture-mode dashboard demonstrates the new UI without a real scan.
+- [x] `agents/step-describer.md` — documented `kind: "model"` (plus its `fields` input)
+      and how to summarize one: a sentence about the real-world entity it represents
+      based on name + fields, since there's no function body to summarize intent from.
+- [x] Unit tests (vitest, `packages/core`): 28 new tests —
+      `schema/prisma.test.ts` (5: field/model extraction, multiple blocks, `@@map`,
+      sourceHash stability, comment/`@@`-attribute skipping), `orm-classifier.test.ts`
+      (8: method classification per ORM, receiver-name and tableName matching, unmatched
+      method/model dropped), `languages/typescript.test.ts` (6 new, `rawOrmCalls`
+      describe block: 3+ segment chains captured, 2-segment/bare-identifier calls not
+      captured, class-method/inline-route-handler scoping, longer chains), 5 new in
+      `graph-builder.test.ts` (model-node merge, edge classification, edges excluded
+      from calls/calledBy, unmatched receiver dropped, no-op with zero model nodes), 4
+      new in `flows.test.ts` (dataAccess inlined/omitted/multi-edge, unset when no graph
+      passed). All 89 core tests passing; `pnpm -r build`/`pnpm -r test` green across all
+      5 packages.
+- [x] End-to-end smoke test (dogfooding): hand-wrote a 4-file fixture (`schema.prisma`
+      with `User`/`Order` models, `@@map("users")`; `findUserByEmail`/`createUser`/
+      `deleteUser` calling `prisma.user.findUnique`/`create`/`delete`; an Express login
+      route) and ran real `scan` + `describe` against it — output matched SPEC.md §4.4's
+      worked example exactly (model node shape, `tableName`, reads/writes/deletes edges,
+      a flow step's inlined `dataAccess`). Also started the dashboard dev server against
+      this fixture's `.pf/` output and confirmed via `curl` that `/api/graph.json` /
+      `/api/flows.json` serve the real model nodes and `dataAccess`-bearing step, not the
+      fixture. Separately verified the incremental-diff interaction: editing only
+      `schema.prisma` (adding a field) correctly re-flags the model node as `changed`
+      for step-describer while correctly leaving the flow that reads it `unchanged`
+      (its own step nodes' hashes didn't change) — a deliberate, not a bug, consequence
+      of `dataAccess` being edge-derived rather than duplicated summary text.
+
+### Notes / deviations from the original milestone-9 plan
+
+- **Visual/browser verification gap, same as milestone 8**: the `claude-in-chrome`
+  extension was not connected this pass either, so the dashboard's new "Data touched"
+  panel styling and the structural graph's dashed model-node borders / colored
+  reads-writes-deletes edges were verified via `tsc --noEmit` + `vite build` succeeding
+  and real CLI output served correctly over `curl`, but not visually confirmed in a live
+  browser. Recommend a follow-up visual check next time a browser session is available.
+- A pre-existing quirk (not introduced this milestone) surfaced while writing
+  `rawOrmCalls` tests: a class's own `Extracted.body` is its whole class body, so
+  `collectCallNames`/`collectOrmCalls` on it also picks up its methods' call sites — the
+  class node ends up reporting the same call site its method already reports. This
+  already existed for `rawCalls`/`calls`-edge resolution before this milestone; ORM-call
+  extraction just reuses the same body-walking mechanism and inherits it. Left as-is
+  (out of scope to fix here) but called out explicitly since it surprised a test
+  assertion during development.
 
 ## Milestone 10 — Post-commit hook + config ⬜ Not started
 

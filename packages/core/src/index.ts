@@ -7,3 +7,5 @@ export * from "./entry-points.js";
 export * from "./flow-tracer.js";
 export * from "./flows.js";
 export * from "./diff.js";
+export * from "./orm-classifier.js";
+export * from "./schema/prisma.js";

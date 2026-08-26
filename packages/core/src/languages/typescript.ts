@@ -5,6 +5,7 @@ import TypeScript from "tree-sitter-typescript";
 import JavaScript from "tree-sitter-javascript";
 import type { LanguageParser, ParsedFile, RawEntryPointHint, RawImport } from "../parser.js";
 import type { GraphNode, NodeKind } from "../types.js";
+import type { RawOrmCall } from "../orm-classifier.js";
 
 const FUNCTION_VALUE_TYPES = new Set(["arrow_function", "function_expression"]);
 // SPEC.md §6 milestone 3: known Express-style HTTP route registration methods.
@@ -48,6 +49,39 @@ function collectCallNames(bodyNode: SyntaxNode): string[] {
   return calls;
 }
 
+// Flattens a (possibly chained) member-expression callee into its dotted segments,
+// e.g. `prisma.user.create` -> ["prisma", "user", "create"]. Returns undefined for
+// anything that isn't a plain identifier/member chain (computed access, call
+// expressions in the chain, etc.) — those aren't ORM-classifiable call shapes.
+function flattenMemberChain(node: SyntaxNode): string[] | undefined {
+  if (node.type === "identifier") return [node.text];
+  if (node.type !== "member_expression") return undefined;
+
+  const object = node.childForFieldName("object");
+  const property = node.childForFieldName("property");
+  if (!object || !property) return undefined;
+
+  const base = flattenMemberChain(object);
+  if (!base) return undefined;
+  return [...base, property.text];
+}
+
+// SPEC.md §6 milestone 9: member-chain call sites (`prisma.user.create(...)`) for
+// orm-classifier.ts to match against known model names. Only chains of 3+ segments
+// (receiver.model.method) are useful here; collectCallNames already captures the bare
+// method-name half of the same call sites for ordinary graph-edge resolution.
+function collectOrmCalls(bodyNode: SyntaxNode, fromId: string): RawOrmCall[] {
+  const calls: RawOrmCall[] = [];
+  for (const call of bodyNode.descendantsOfType("call_expression")) {
+    const callee = call.childForFieldName("function");
+    if (!callee || callee.type !== "member_expression") continue;
+    const chain = flattenMemberChain(callee);
+    if (!chain || chain.length < 3) continue;
+    calls.push({ fromId, receiverChain: chain.slice(0, -1), method: chain.at(-1)! });
+  }
+  return calls;
+}
+
 function collectImports(root: SyntaxNode): RawImport[] {
   const imports: RawImport[] = [];
   for (const stmt of root.namedChildren) {
@@ -84,6 +118,7 @@ function collectImports(root: SyntaxNode): RawImport[] {
 interface Extracted {
   node: GraphNode;
   rawCalls: string[];
+  rawOrmCalls: RawOrmCall[];
   body: SyntaxNode;
 }
 
@@ -127,6 +162,7 @@ function collectHttpRouteHints(root: SyntaxNode, relativeFilePath: string): { ex
           sourceHash: sourceHash(handlerArg.text),
         },
         rawCalls: collectCallNames(handlerArg),
+        rawOrmCalls: collectOrmCalls(handlerArg, id),
         body: handlerArg,
       });
       hints.push({ nodeId: id, kind: "http-route", detail });
@@ -195,6 +231,7 @@ function extractFromDeclaration(
       sourceHash: sourceHash(decl.text),
     },
     rawCalls: collectCallNames(body),
+    rawOrmCalls: collectOrmCalls(body, id),
     body,
   };
 }
@@ -319,6 +356,7 @@ export function createTypeScriptParser(): LanguageParser {
         nodes: allExtracted.map((e) => e.node),
         edges: [],
         rawCalls: Object.fromEntries(allExtracted.map((e) => [e.node.id, e.rawCalls])),
+        rawOrmCalls: allExtracted.flatMap((e) => e.rawOrmCalls),
         imports,
         defaultExportId,
         rawEntryPointHints,

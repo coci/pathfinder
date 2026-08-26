@@ -1,5 +1,5 @@
 import type { CandidateFlow } from "./flow-tracer.js";
-import type { Flow, Flows, Graph } from "./types.js";
+import type { DataAccess, Flow, Flows, Graph } from "./types.js";
 
 // SPEC.md §6 milestone 5 ("LLM integration"): deterministic merge/write helpers that
 // consume LLM-produced judgments and apply them to the graph/flows JSON. Per SPEC.md
@@ -59,11 +59,19 @@ function uniqueId(slug: string, used: Set<string>): string {
   return id;
 }
 
+// SPEC.md §4.4/§6 milestone 9: for a given step node, its dataAccess is every
+// reads/writes/deletes edge originating from that node in the graph, inlined directly
+// (not a second graph.json lookup) since a node's data access is worth seeing per-step
+// and a node can appear in multiple flows.
+function dataAccessFor(nodeId: string, graph: Graph): DataAccess[] | undefined {
+  const accesses = graph.edges
+    .filter((e) => e.from === nodeId && e.type !== "calls")
+    .map((e): DataAccess => ({ modelId: e.to, operation: e.type as DataAccess["operation"] }));
+  return accesses.length > 0 ? accesses : undefined;
+}
+
 // Assembles the final Flows object from flow-tracer's per-candidate judgments,
-// discarding candidates judged not worth keeping and looking up each step's
-// dataAccess-eligible edges is deliberately NOT done here — reads/writes/deletes
-// classification is milestone 9 scope (SPEC.md §4.4); steps carry only nodeId/order
-// until then.
+// discarding candidates judged not worth keeping.
 //
 // `carryForward` (SPEC.md §6 milestone 6 / §4.5) is the set of previous flows to include
 // as-is when no judgment supersedes them — typically candidates diff.ts classified
@@ -74,7 +82,7 @@ function uniqueId(slug: string, used: Set<string>): string {
 // flow-tracer was actually asked to reconsider that exact candidate. Ids already used by
 // a carried-forward flow are reserved first, so a newly-judged flow that happens to
 // slugify to the same id gets the "-2" suffix instead of colliding.
-export function buildFlows(judgments: FlowJudgment[], carryForward: Flow[] = []): Flows {
+export function buildFlows(judgments: FlowJudgment[], carryForward: Flow[] = [], graph?: Graph): Flows {
   const supersededStepKeys = new Set(judgments.map((j) => j.candidate.steps.join(">")));
   const survivingCarryForward = carryForward.filter((f) => !supersededStepKeys.has(f.steps.map((s) => s.nodeId).join(">")));
 
@@ -92,7 +100,11 @@ export function buildFlows(judgments: FlowJudgment[], carryForward: Flow[] = [])
       name: judgment.name,
       description: judgment.description,
       entryPoint: judgment.candidate.entryPoint,
-      steps: judgment.candidate.steps.map((nodeId, index) => ({ nodeId, order: index + 1 })),
+      steps: judgment.candidate.steps.map((nodeId, index) => ({
+        nodeId,
+        order: index + 1,
+        ...(graph ? { dataAccess: dataAccessFor(nodeId, graph) } : {}),
+      })),
     });
   }
 

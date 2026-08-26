@@ -16,6 +16,7 @@ import {
   diffFlows,
   diffGraphs,
   getParser,
+  parsePrismaSchema,
   resolveEntryPoints,
   scanProject,
   traceFlows,
@@ -24,6 +25,7 @@ import {
   type FlowJudgment,
   type Flows,
   type Graph,
+  type GraphNode,
   type NodeSummary,
   type PathfinderConfig,
 } from "@pathfinder/core";
@@ -78,7 +80,16 @@ function runScan(targetArg: string | undefined): void {
   const parsedFiles = files.map((relativePath) =>
     parser.parseFile(relativePath, fs.readFileSync(path.join(rootDir, relativePath), "utf8")),
   );
-  const graph = resolveEntryPoints(buildGraph(parsedFiles), parsedFiles, config);
+
+  // SPEC.md §6 milestone 9: schema.prisma is parsed separately from the language
+  // parser's tree-sitter pass (it's a declarative DSL, not TS/JS) into model nodes,
+  // merged into the graph alongside function/class/method nodes.
+  const schemaFiles = scanProject(rootDir, { extensions: [".prisma"] });
+  const modelNodes: GraphNode[] = schemaFiles.flatMap((relativePath) =>
+    parsePrismaSchema(relativePath, fs.readFileSync(path.join(rootDir, relativePath), "utf8")),
+  );
+
+  const graph = resolveEntryPoints(buildGraph(parsedFiles, modelNodes), parsedFiles, config);
 
   // SPEC.md §4.5: diff against the previous run so unchanged nodes keep their existing
   // summary and never get re-sent to step-describer. Re-parsing/rebuilding the graph
@@ -172,7 +183,7 @@ function runDescribe(targetArg: string | undefined, inputPathArg: string | undef
   const existingFlows: Flows | undefined = readJsonIfExists(path.join(pfDir, "flows.json"));
 
   const describedGraph = applyNodeSummaries(graph, input.nodeSummaries ?? []);
-  const flows = buildFlows(input.flowJudgments ?? [], existingFlows?.flows ?? []);
+  const flows = buildFlows(input.flowJudgments ?? [], existingFlows?.flows ?? [], describedGraph);
 
   fs.writeFileSync(graphPath, `${JSON.stringify(describedGraph, null, 2)}\n`);
   fs.writeFileSync(path.join(pfDir, "flows.json"), `${JSON.stringify(flows, null, 2)}\n`);

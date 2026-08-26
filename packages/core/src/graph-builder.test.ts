@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildGraph } from "./graph-builder.js";
 import { createTypeScriptParser } from "./languages/typescript.js";
+import { parsePrismaSchema } from "./schema/prisma.js";
 
 const parser = createTypeScriptParser();
 
@@ -79,5 +80,60 @@ describe("buildGraph", () => {
     const graph = buildGraph([file]);
     expect(graph.version).toBe("1.0");
     expect(() => new Date(graph.generatedAt).toISOString()).not.toThrow();
+  });
+
+  describe("model nodes and data-access edges", () => {
+    const modelNodes = parsePrismaSchema("prisma/schema.prisma", "model User {\n  id String @id\n}\n");
+
+    it("merges model nodes into the graph's nodes", () => {
+      const file = parser.parseFile("src/db/users.ts", "function f() {}");
+      const graph = buildGraph([file], modelNodes);
+      expect(graph.nodes.find((n) => n.id === "prisma/schema.prisma#User")).toMatchObject({ kind: "model" });
+    });
+
+    it("classifies a recognized ORM call as a reads/writes/deletes edge against the model", () => {
+      const file = parser.parseFile(
+        "src/db/users.ts",
+        "function findUserByEmail(email) { return prisma.user.findUnique({ where: { email } }); }",
+      );
+      const graph = buildGraph([file], modelNodes);
+
+      expect(graph.edges).toContainEqual({
+        from: "src/db/users.ts#findUserByEmail",
+        to: "prisma/schema.prisma#User",
+        type: "reads",
+      });
+    });
+
+    it("does not add data-access edges to GraphNode.calls/calledBy", () => {
+      const file = parser.parseFile(
+        "src/db/users.ts",
+        "function findUserByEmail(email) { return prisma.user.findUnique({ where: { email } }); }",
+      );
+      const graph = buildGraph([file], modelNodes);
+      const fn = graph.nodes.find((n) => n.id === "src/db/users.ts#findUserByEmail")!;
+      expect(fn.calls).toEqual([]);
+      const model = graph.nodes.find((n) => n.id === "prisma/schema.prisma#User")!;
+      expect(model.calledBy).toEqual([]);
+    });
+
+    it("does not classify a call whose receiver doesn't match any known model", () => {
+      const file = parser.parseFile(
+        "src/db/posts.ts",
+        "function findPost(id) { return prisma.post.findUnique({ where: { id } }); }",
+      );
+      const graph = buildGraph([file], modelNodes);
+      expect(graph.edges).toEqual([]);
+    });
+
+    it("is a no-op when no model nodes are passed", () => {
+      const file = parser.parseFile(
+        "src/db/users.ts",
+        "function findUserByEmail(email) { return prisma.user.findUnique({ where: { email } }); }",
+      );
+      const graph = buildGraph([file]);
+      expect(graph.edges).toEqual([]);
+      expect(graph.nodes).toHaveLength(1);
+    });
   });
 });
