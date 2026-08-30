@@ -773,9 +773,109 @@ in `commands/pathfinder.md` to actually install it.
   reliable dependency-free choice, and the only value ever being extracted is one known
   string key (`mode`) with a small enumerated value set (`manual`/`auto`).
 
-## Milestone 11 — `pathfinder-viewer` npx package ⬜ Not started
+## Milestone 11 — `pathfinder-viewer` npx package ✅ Done
 
 Standalone static viewer, no plugin/API key required.
+
+- [x] Resolved the design question before implementing: `packages/dashboard` already
+      builds via Vite into a static `dist/` bundle, and its dev-only
+      `pfDataMiddleware` (milestone 8) already documented in its own comments that it
+      exists specifically to be swapped for "milestone 10/11's standalone
+      `pathfinder-viewer` static server — same URLs, same fetch code, only the server
+      behind them differs." So `packages/viewer` depends on `@pathfinder/dashboard`
+      (workspace dependency, for its built assets) rather than duplicating any UI code,
+      and implements a small `node:http` static file server — no Express/`serve-handler`
+      dependency, consistent with `packages/cli`'s existing "plain Node CLI" convention
+      and this package's own "zero-install-friction npx package" goal.
+- [x] `packages/viewer/src/index.ts` — rewritten from the milestone-1 stub into a real
+      server:
+      - `createViewerServer(projectRoot)` — exported factory (not just a `main()` side
+        effect) so it's unit-testable without spawning a subprocess. Routes
+        `/api/graph.json` and `/api/flows.json` to a live read of
+        `<projectRoot>/.pf/{graph,flows}.json` (404 if missing — same contract as
+        `vite.config.ts`'s `pfDataMiddleware`), and everything else to a static-asset
+        handler serving `@pathfinder/dashboard`'s built `dist/` (resolved relative to
+        this package's own install location via `import.meta.url`, so it works both
+        inside the pnpm workspace and once actually packed as a normal npm dependency).
+      - Static handler: strips query/hash, resolves the requested path against
+        `dashboardDist`, and rejects (400) anything that normalizes outside that
+        directory — defends against a percent-encoded `../` traversal payload. Falls
+        back to `index.html` for a missing/non-file path (client-side-routed SPA,
+        matching Vite dev server's own behavior), with a clear error only if
+        `index.html` itself is missing (dashboard never built).
+      - `main()` — resolves the target project path from `argv[0]` (default cwd), reads
+        `PORT` from env (default 4173), warns (but still serves — the dashboard falls
+        back to fixture data client-side) if `.pf/graph.json` doesn't exist yet, and
+        exits 1 with a clear message only if `@pathfinder/dashboard`'s own build is
+        missing (`pnpm --filter @pathfinder/dashboard build` not yet run).
+      - `main()` is guarded behind an `import.meta.url` entry-point check (`if
+        (process.argv[1] === fileURLToPath(import.meta.url)) main();`) — needed so
+        `index.test.ts` can import `createViewerServer` without triggering a real
+        `process.exit`/port bind as a side effect of the import.
+- [x] `packages/viewer/package.json` — added `@pathfinder/dashboard: workspace:*` as a
+      real dependency (was stub-only with zero deps beyond devDependencies); dropped
+      `--passWithNoTests` from the `test` script now that real tests exist, per this
+      repo's own stated convention (PLAN.md milestone 1 notes) of removing that flag
+      once a package has real coverage.
+- [x] Tests (vitest, `packages/viewer/src/index.test.ts`, 5 cases): `/api/graph.json`
+      and `/api/flows.json` each serving real file content when present, each 404ing
+      when `.pf/` is missing, and the path-traversal guard — the traversal test sends a
+      raw, un-normalized `GET /%2e%2e/%2e%2e/%2e%2e/etc/passwd` over a plain `net.Socket`
+      rather than via `fetch()`/`curl`, since both of those normalize `..` out of the URL
+      *client-side* before the request ever reaches the server, which would make a
+      `fetch()`-based version of this test pass even with the guard removed. All 5
+      tests + full existing 89-test core suite pass; 94 tests total, `pnpm -r
+      build`/`pnpm -r test` green across all 5 packages.
+- [x] End-to-end smoke test against real CLI output (not just unit tests): scanned a
+      hand-written single-file fixture with real `pathfinder scan`, started
+      `packages/viewer/dist/index.js <fixture>` pointed at it, and via `curl` confirmed:
+      `/` serves the dashboard's real built `index.html` (200, correct content-type);
+      `/api/graph.json` and `/api/flows.json` serve the fixture's actual scan output
+      (not sample data); a real static JS asset (`/assets/index-*.js`) serves with the
+      correct `text/javascript` content-type; an arbitrary unknown route
+      (`/some/client/route`) falls back to `index.html` (SPA behavior); and — via a raw
+      socket `nc` request, since `curl`'s own client-side normalization defeated a naive
+      test — a percent-encoded traversal payload is rejected with a real `400`. Also
+      separately verified the "no `.pf/graph.json` yet" degradation path (empty target
+      project directory): server still starts and still serves the dashboard shell (200
+      on `/`, 404 on `/api/graph.json`), with a clear stderr warning rather than a crash.
+- [x] Confirmed `--auto-update`'s branch-gating (milestone 10) and this milestone are
+      independent — the post-commit hook was never changed by this milestone, and this
+      viewer doesn't touch `.pf/` at all (strictly read-only, no `scan`/`describe` calls
+      anywhere in `packages/viewer`), so it can't accidentally trigger any git-hook-side
+      effects regardless of which branch its target project happens to be on.
+
+### Notes / deviations from the original milestone-11 plan
+
+- **Visual/browser verification gap, same as milestones 8/9**: the `claude-in-chrome`
+  extension reported "not connected" when attempted this pass. Correctness was verified
+  via `tsc --noEmit`/build success, the full vitest suite (including the raw-socket
+  traversal test), and `curl`/raw-socket checks against a live running server serving
+  real scan output — but the dashboard's actual on-screen rendering when loaded through
+  this new static server (as opposed to the Vite dev server, already visually confirmed
+  in milestone 7) was not visually re-confirmed in a live browser this pass. Given the
+  server is a byte-for-byte passthrough of the same built dashboard assets and the same
+  `/api/*.json` URL contract already used successfully by the dev-server middleware, this
+  is a low-risk gap, but still worth a follow-up visual check next time a browser session
+  is available.
+- **`npx pathfinder-viewer <path>` (actual npm-registry distribution) is explicitly out
+  of scope for this milestone**, not an oversight: SPEC.md §7's open-questions section
+  still lists "final published npm package name" as an undecided item (bare `pathfinder`
+  is taken), and `@pathfinder/dashboard: workspace:*` only resolves inside this pnpm
+  workspace — publishing `pathfinder-viewer` standalone would need that swapped for a
+  real published version range, plus a decision on whether `@pathfinder/dashboard`
+  itself gets published or its `dist/` gets inlined into the viewer package at publish
+  time. This milestone delivers the actual server/viewer implementation, runnable today
+  via `node packages/viewer/dist/index.js <path>` (or `pnpm --filter pathfinder-viewer
+  exec pathfinder-viewer <path>` once workspace bins are linked); real `npx` publishing
+  mechanics are a distribution concern, not something SPEC.md's milestone 11 title
+  ("standalone static viewer") itself asks for, and not resolvable until the SPEC.md §7
+  package-naming decision is made.
+- No new MIME types beyond what `packages/dashboard`'s actual Vite build output uses
+  today (`.html`/`.js`/`.css`, plus a handful of asset types kept for forward
+  compatibility: `.json`/`.svg`/`.png`/`.ico`/`.woff`/`.woff2`) — the static handler
+  falls back to `application/octet-stream` for anything else rather than maintaining an
+  exhaustive MIME table.
 
 ## Milestone 12 — `/pathfinder-export` ⬜ Not started
 

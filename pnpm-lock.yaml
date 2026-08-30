@@ -94,6 +94,10 @@ importers:
         version: 2.1.9(@types/node@22.20.1)
 
   packages/viewer:
+    dependencies:
+      '@pathfinder/dashboard':
+        specifier: workspace:*
+        version: link:../dashboard
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

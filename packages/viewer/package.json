@@ -10,7 +10,10 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pathfinder/dashboard": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
