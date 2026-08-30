@@ -6,6 +6,34 @@ argument-hint: [path] [--auto-update]
 Run the full Pathfinder pipeline against this project (or `$1` if given and not
 `--auto-update`, for scoped monorepo analysis, e.g. `/pathfinder src/frontend`).
 
+## 0. `--auto-update`
+
+If any argument is literally `--auto-update`, handle it and stop — do not also run the
+pipeline itself this invocation:
+
+1. Copy `hooks/post-commit.sh` to `.git/hooks/post-commit` in the **target** repo
+   (the one this command is running against, not this plugin's own checkout — create
+   `.git/hooks/` there if missing) and `chmod +x` it. Before writing, replace the
+   placeholder line `plugin_root="PATHFINDER_PLUGIN_ROOT"` with this plugin's actual
+   absolute install directory (the directory containing this `commands/` folder — i.e.
+   `${CLAUDE_PLUGIN_ROOT}` if set in this session, otherwise resolve it from this
+   command file's own path) — a plain git hook has no access to that env var, so it
+   must be baked in as a literal absolute path at install time. If a `post-commit` hook
+   already exists at the destination and its content doesn't already look like
+   Pathfinder's (no `pathfinder:` marker string in the file), stop and ask the user
+   before overwriting it — don't silently clobber another tool's hook.
+2. Ask the user whether they want `manual` (default — the hook only refreshes
+   `.pf/graph.json`/`.pf/diff-overlay.json` on each commit to `main`; descriptions still
+   need an interactive `/pathfinder` run) or `auto` (the hook also re-runs `/pathfinder`
+   headlessly via `claude -p`, no API key needed, but requires the `claude` CLI on PATH
+   wherever commits happen). Write the chosen value to `.pf/config.json`'s `mode` field
+   (create the file from `packages/core`'s `DEFAULT_CONFIG` shape if it doesn't exist
+   yet, otherwise only update the `mode` key, preserving the rest).
+3. Report what was installed and the resulting mode. Mention that the hook only acts on
+   commits to the repo's main branch (SPEC.md §4.6 intent — keep `.pf/` churn off
+   feature branches), and that `auto` mode's headless run uses this same `/pathfinder`
+   command under the hood, so its behavior (including this section) applies there too.
+
 ## 1. Deterministic scan + diff
 
 Run the CLI's `scan` subcommand — this covers file discovery, tree-sitter parsing, call
@@ -95,9 +123,6 @@ unchanged, and the resulting flow names.
 
 - `graph-reviewer` (referential-integrity validation before writing) — milestone 6 in its
   own stub's numbering, not run yet; `describe` writes directly.
-- `--auto-update` (installing `hooks/post-commit.sh` for the `manual`/`auto` mode split,
-  SPEC.md §4.6) — milestone 10, not implemented. If `--auto-update` is passed, tell the
-  user this flag isn't wired up yet rather than silently ignoring it.
 - A discarded (`keep: false`) candidate has no previous-flow record to diff against, so
   it's always re-judged by flow-tracer on every run that still produces it as a
   candidate, even if nothing about it changed — SPEC.md's incremental-updates section

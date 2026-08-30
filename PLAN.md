@@ -654,9 +654,124 @@ panel and give model nodes distinct treatment in the structural graph.
   (out of scope to fix here) but called out explicitly since it surprised a test
   assertion during development.
 
-## Milestone 10 — Post-commit hook + config ⬜ Not started
+## Milestone 10 — Post-commit hook + config ✅ Done
 
-Real `manual`/`auto` mode logic in `hooks/post-commit.sh` and `.pf/config.json`.
+Real `manual`/`auto` mode logic in `hooks/post-commit.sh`, and `--auto-update` wired up
+in `commands/pathfinder.md` to actually install it.
+
+- [x] Resolved two open design questions before implementing, both surfaced by the user
+      mid-planning rather than discovered later:
+      - **Only commits to the repo's main branch should trigger the hook.** A git
+        `post-commit` hook fires on every commit regardless of branch; without a gate,
+        `.pf/` churn would land on every feature branch's history. `hooks/post-commit.sh`
+        now derives the target branch from `origin/HEAD` (falls back to the literal
+        `main` if no remote/symbolic-ref resolves), compares it to the current branch via
+        `git symbolic-ref --short HEAD`, and exits 0 immediately on a mismatch.
+      - **`auto` mode must never require an `ANTHROPIC_API_KEY`.** SPEC.md §4.6's own
+        wording ("calls the LLM directly using a configured API key") was written with a
+        raw-API-key CI/headless setup in mind, but the user's actual target audience for
+        this plugin is subscription-authenticated (Claude Pro/Max) users — an API key
+        requirement would exclude them entirely. Rejected the Anthropic TypeScript SDK
+        approach (would need `@anthropic-ai/sdk` + a key) in favor of shelling out to the
+        `claude` CLI's own non-interactive mode (`claude -p`), which authenticates
+        exactly like an interactive session (no key) and still has Read/Grep tool access.
+        Concretely, `auto` mode re-runs `claude -p "/pathfinder" --output-format text` —
+        reusing this plugin's own existing orchestration command headlessly — rather than
+        reimplementing batching/dispatch logic a second time inside the hook.
+- [x] `hooks/post-commit.sh` — rewritten from the milestone-1 stub into real logic:
+      1. Resolve `target_root` via `git rev-parse --show-toplevel` and `cd` into it (the
+         hook runs in the **target** project's repo, not this plugin's own checkout).
+      2. Branch gate (above) — exit 0 silently on any non-main-branch commit.
+      3. Guard `node` is on PATH; if not, print a message and exit 0 (never fail the
+         commit).
+      4. Run the deterministic step via an **absolute** path to this plugin's own built
+         CLI: `node "$plugin_root/packages/cli/dist/index.js" scan`. `$plugin_root` is a
+         literal placeholder (`PATHFINDER_PLUGIN_ROOT`) in the source-controlled copy
+         under `hooks/` — see the design note below on why it can't be
+         `${CLAUDE_PLUGIN_ROOT}`. Guard `scan`'s exit code too (don't let `set -eu` abort
+         silently past this point without an explanatory message).
+      5. Read `mode` out of `.pf/config.json` via a plain `grep`/`sed` (no JSON tool
+         guaranteed on PATH in a bare git-hook shell); default to `manual` if the file or
+         key is missing.
+      6. `manual` (default): stop here — structural data is already refreshed; dirty
+         nodes sit in `.pf/diff-overlay.json` for the next interactive `/pathfinder` run.
+      7. `auto`: guard `claude` is on PATH (message + exit 0 if not — structural data was
+         still refreshed, so this degrades gracefully rather than failing); then run
+         `claude -p "/pathfinder" --output-format text`, printing (not failing on) any
+         non-zero exit — a failed LLM stage must never fail the git commit that already
+         succeeded.
+- [x] `commands/pathfinder.md` — added a new "## 0. `--auto-update`" section, handled
+      before the normal pipeline runs (and instead of it, for that invocation):
+      1. Copy `hooks/post-commit.sh` to the **target** repo's `.git/hooks/post-commit`
+         (not this plugin's own), `chmod +x` it, and — critically — substitute the
+         `plugin_root="PATHFINDER_PLUGIN_ROOT"` placeholder for this plugin's actual
+         absolute install directory before writing. Refuse to silently overwrite an
+         existing non-Pathfinder `post-commit` hook (checks for a `pathfinder:` marker
+         string first, asks the user if the marker's absent).
+      2. Ask the user `manual` vs `auto` and write the choice to `.pf/config.json`'s
+         `mode` field (creating the file from `DEFAULT_CONFIG`'s shape if needed,
+         otherwise only touching the `mode` key).
+      3. Report what was installed, and that the hook only acts on main-branch commits.
+      Also removed the "`--auto-update` not implemented" line from the command's own
+      "Not yet implemented" section, since this milestone closes that gap.
+- [x] No `packages/core`/`packages/cli` TypeScript changes were needed — `PathfinderMode`
+      (`"manual" | "auto"`) and `DEFAULT_CONFIG` already existed from milestone 1, and
+      `pathfinder scan`'s CLI behavior (called by the hook) was already correct as of
+      milestone 6. This milestone is entirely `hooks/post-commit.sh` + `commands/
+      pathfinder.md`.
+- [x] `pnpm -r build` and `pnpm -r test` both pass unchanged (89 core tests; no new
+      packages touched — nothing to regress).
+- [x] End-to-end smoke test against a real git repo (not just `sh -n` syntax checking):
+      built a throwaway fixture repo (`main` branch, one TS file with a `main()` entry
+      point) under the scratchpad, installed the hook with a real path substituted for
+      `PATHFINDER_PLUGIN_ROOT`, and exercised all four branches of the hook's logic by
+      actually committing:
+      - `manual` mode on `main`: `pathfinder scan` ran for real, wrote a correct
+        `.pf/graph.json`/`flows.json`/`diff-overlay.json`, exit 0, no LLM call attempted.
+      - A commit on a `feature/test` branch: hook exited 0 immediately; confirmed
+        `.pf/graph.json` was *not* regenerated (proving the branch gate actually blocks
+        the deterministic step too, not just the LLM step).
+      - `auto` mode with `node` stripped from `PATH`: hit the new `node`-missing guard,
+        printed the expected message, exit 0 (this caught a real gap — see notes below).
+      - `auto` mode with `node` present but `claude` stripped from `PATH`: `scan` ran
+        correctly, then hit the `claude`-missing guard with the expected message, exit 0.
+      - (Separately, in an earlier pass with the real `claude` CLI on PATH — this
+        session's own — confirmed `claude -p "/pathfinder" --output-format text` is
+        actually invoked with the right arguments; it returned "Unknown command:
+        /pathfinder" only because the scratch fixture repo has no plugin marketplace
+        entry registering this plugin's commands, which is expected for a throwaway
+        fixture and not a real defect.)
+
+### Notes / deviations from the original milestone-10 plan
+
+- **`${CLAUDE_PLUGIN_ROOT}` cannot be used inside `hooks/post-commit.sh` itself**, even
+  though it's the standard mechanism other installed plugins (e.g. `security-guidance`)
+  use to locate their own files. That env var is only ever injected by Claude Code's own
+  hook runner (for PreToolUse/PostToolUse-style hooks invoked *during a Claude Code
+  session*) — a git `post-commit` hook is invoked directly by `git commit` with no Claude
+  Code process involved, so the var is simply unset there. Confirmed this by grepping the
+  installed reference plugins under `~/.claude/plugins/marketplaces/claude-plugins-
+  official/` — every `${CLAUDE_PLUGIN_ROOT}` reference found lives in `commands/*.md` or
+  a hook invoked via `hooks.json`'s own args, never inside a plain shell script meant to
+  run standalone. Landed on baking the absolute path in as a literal string substitution
+  at install time (`--auto-update` step 1) instead — the only mechanism that actually
+  works for a script invoked outside any Claude Code process.
+- **`claude -p "/pathfinder"` invoking a registered slash command headlessly is an
+  assumption, not something verified against a real plugin-registered project this
+  pass** — the smoke test's throwaway fixture repo has no plugin marketplace entry, so
+  the actual command dispatch (as opposed to the CLI invocation shape/argument
+  correctness, which *was* verified) couldn't be exercised end-to-end. This is a
+  reasonable, well-established pattern (slash commands are prompt expansion, identical in
+  `-p` and interactive mode) but worth a real-world confirmation once this plugin is
+  actually installed via a marketplace in a live auto-mode target project.
+- `graph-reviewer` (referential-integrity validation) is still not wired into the hook's
+  deterministic step, consistent with milestone 6/9's prior notes that it remains
+  unimplemented — its own stub is milestone-6-numbered in `agents/graph-reviewer.md` but
+  was never picked up ahead of its listed number, and this milestone didn't change that.
+- Mode-reading in the hook uses a plain `grep -o`/`sed` pair rather than a JSON parser —
+  deliberate, since a bare POSIX `sh` git-hook context can't assume `jq`/`node -e` is a
+  reliable dependency-free choice, and the only value ever being extracted is one known
+  string key (`mode`) with a small enumerated value set (`manual`/`auto`).
 
 ## Milestone 11 — `pathfinder-viewer` npx package ⬜ Not started
 
